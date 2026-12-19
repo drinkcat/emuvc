@@ -46,8 +46,13 @@ static FILE *ms_fp;
 static char **ms_buf;
 static size_t *ms_len;
 static FILE *ms_open(char **buf, size_t *len) {
+  /* Not tmpfile(): the CRT may create it in the root of the drive, which needs elevation. */
+  char dir[MAX_PATH], name[MAX_PATH];
   *buf = NULL; *len = 0;
-  ms_fp = tmpfile(); ms_buf = buf; ms_len = len;
+  ms_fp = NULL; ms_buf = buf; ms_len = len;
+  if (GetTempPathA(sizeof dir, dir) && GetTempFileNameA(dir, "uvc", 0, name))
+    ms_fp = fopen(name, "w+bD"); /* D: deleted when closed */
+  if (!ms_fp) fprintf(stderr, "api_test: no temporary file in %s (error %lu)\n", dir, GetLastError());
   return ms_fp;
 }
 static int ms_close(FILE *fp) {
@@ -60,7 +65,7 @@ static int ms_close(FILE *fp) {
     *ms_len = *ms_buf ? fread(*ms_buf, 1, (size_t)n, fp) : 0;
     ms_fp = NULL;
   }
-  return fclose(fp);
+  return fp ? fclose(fp) : EOF;
 }
 #define open_memstream ms_open
 #define fclose ms_close
