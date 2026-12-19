@@ -83,8 +83,6 @@ jobs:
           CMAKE_GENERATOR: Ninja
         run: |
           scripts/libuvc-test.sh -k '^no-such-case$'
-          # The real libusb (MSYS2's, in PATH), not the shim.
-          rm target/libuvc-build/tests/libusb-1.0.dll
       - name: Install usbip-win2
         shell: pwsh
         run: |
@@ -92,80 +90,7 @@ jobs:
           Invoke-WebRequest "https://github.com/vadimgrn/usbip-win2/releases/download/v.$v/USBip-$v-x64.exe" -OutFile usbip-setup.exe
           $p = Start-Process -Wait -PassThru .\usbip-setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=usbip-install.log'
           "installer exit code: $($p.ExitCode)"
-      - name: Attach emulated cameras
-        shell: pwsh
-        run: |
-          @"
-          [[device]]
-          model = "synthetic"
-          winusb = true
-          [[device]]
-          model = "logitech-046d-0843"
-          winusb = true
-          [[device]]
-          model = "luxvisions-30c9-0052"
-          "@ | Set-Content usbip.toml
-          $env:EMUVC_LOG = 'debug'
-          Start-Process target\debug\emuvc.exe -ArgumentList 'usbip','-c','usbip.toml' -RedirectStandardOutput server.log -RedirectStandardError server.err
-          Start-Sleep 3
-          Get-Content server.log
-          $usbip = 'C:\Program Files\USBip\usbip.exe'
-          foreach ($b in '1-1', '1-2', '1-3') {
-            & $usbip attach -r 127.0.0.1 -b $b
-            "attach $b exit: $LASTEXITCODE"
-          }
-          Start-Sleep 15
-          Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match 'VID_(30C9|046D|1209)' } | Sort-Object InstanceId | ForEach-Object {
-            $p = Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName DEVPKEY_Device_Service, DEVPKEY_Device_ProblemCode -ErrorAction SilentlyContinue
-            "{0,-6} {1,-10} {2,-10} {3,-4} {4}" -f $_.Status, $_.Class, $p[0].Data, $p[1].Data, $_.InstanceId
-          }
-          function Show-Interfaces {
-            # GUID_DEVINTERFACE_USB_DEVICE, the WinUSB function of the synthetic camera, KSCATEGORY_VIDEO_CAMERA
-            foreach ($c in '{a5dcbf10-6530-11d2-901f-00c04fb951ed}', '{8f1c1e4a-6f3b-4d5e-9b1a-7c3e5d0a0000}', '{e5323777-f976-4f5b-9b55-b94699c46e44}') {
-              "== $c"
-              pnputil /enum-interfaces /class $c | Select-String 'Device Instance|Status'
-            }
-          }
-          Show-Interfaces
-          "== pending reboot markers"
-          Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue | Format-List
-          Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'
-          Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceClasses\{a5dcbf10-6530-11d2-901f-00c04fb951ed}' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty PSChildName
-          "== restart the synthetic camera"
-          pnputil /restart-device 'USB\VID_1209&PID_0001\SYN0001'
-          Start-Sleep 10
-          Show-Interfaces
-          Get-WinEvent -LogName 'Microsoft-Windows-Kernel-PnP/Configuration' -MaxEvents 40 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match '1209|046D|30C9' } | Format-List TimeCreated, Id, Message
-      - name: libuvc with the real libusb (WinUSB)
+          if ($p.ExitCode -ne 0) { Get-Content usbip-install.log; exit 1 }
+      - name: USB/IP test
         shell: msys2 {0}
-        continue-on-error: true
-        run: |
-          set +e
-          T=target/libuvc-build/tests
-          LIBUSB_DEBUG=4 $T/stream_test --list 2>&1 | grep -vE 'libusb_(get|free)_' | head -250
-          $T/stream_test --list
-          $T/stream_test -d 1209:0001 -f yuyv -s 640x480 -r 30 -n 30 -t 20
-          $T/stream_test -d 1209:0001 -f mjpeg -s 640x480 -r 30 -n 30 -t 20
-          $T/stream_test -d 046d:0843 -f mjpeg -s 1280x720 -r 30 -n 30 -t 20
-          $T/stream_test -d 046d:0843 --controls
-          $T/api_test -d 1209:0001 info controls
-      - name: Media Foundation on Windows Server
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          Get-WindowsFeature *Media* | Format-Table Name, InstallState
-          Install-WindowsFeature Server-Media-Foundation | Format-List
-          Start-Service FrameServer -ErrorAction Continue
-          Get-Service *FrameServer*, *camsvc* -ErrorAction SilentlyContinue | Format-Table Name, Status, StartType
-          # KSCATEGORY_VIDEO_CAMERA, KSCATEGORY_CAPTURE, KSCATEGORY_VIDEO
-          foreach ($c in '{e5323777-f976-4f5b-9b55-b94699c46e44}', '{65e8773d-8f56-11d0-a3b9-00a0c9223196}', '{6994ad05-93ef-11d0-a3cc-00a0c9223196}') {
-            "== $c"
-            pnputil /enum-interfaces /class $c
-          }
-          choco install ffmpeg -y --no-progress | Select-Object -Last 1
-          $env:PATH = [System.Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';' + $env:PATH
-          ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1
-      - name: Server log
-        if: always()
-        shell: pwsh
-        run: Get-Content server.err -ErrorAction SilentlyContinue | Select-String -NotMatch 'emuvc_uvc::function|SETUP\[(a1|21) ' | Select-Object -Last 120
+        run: scripts/windows-usbip-test.sh
