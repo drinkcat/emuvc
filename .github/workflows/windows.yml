@@ -60,3 +60,50 @@ jobs:
         if: ${{ !cancelled() }}
         shell: msys2 {0}
         run: f="$(cygpath -u "$RUNNER_TEMP")/report.md"; if [ -f "$f" ]; then cat "$f" >> "$(cygpath -u "$GITHUB_STEP_SUMMARY")"; fi
+
+  usbip-probe:
+    name: USB/IP against Windows (usbip-win2), probe
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install # the version in rust-toolchain.toml
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p emuvc
+      - name: Install usbip-win2
+        shell: pwsh
+        run: |
+          $v = '0.9.8.1'
+          Invoke-WebRequest "https://github.com/vadimgrn/usbip-win2/releases/download/v.$v/USBip-$v-x64.exe" -OutFile usbip-setup.exe
+          $p = Start-Process -Wait -PassThru .\usbip-setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=usbip-install.log'
+          "installer exit code: $($p.ExitCode)"
+          Get-Content usbip-install.log -Tail 60
+          Get-ChildItem 'C:\Program Files\USBip' -Recurse | Select-Object FullName
+          pnputil /enum-drivers | Select-String -Context 0,6 usbip
+          Get-PnpDevice | Where-Object { $_.FriendlyName -match 'usbip' -or $_.InstanceId -match 'usbip' } | Format-List
+      - name: Attach an emulated camera
+        shell: pwsh
+        run: |
+          $usbip = (Get-ChildItem 'C:\Program Files\USBip' -Recurse -Filter usbip.exe | Select-Object -First 1).FullName
+          "usbip: $usbip"
+          Start-Process target\debug\emuvc.exe -ArgumentList 'usbip' -RedirectStandardOutput server.log -RedirectStandardError server.err
+          Start-Sleep 3
+          Get-Content server.log, server.err
+          & $usbip list -r 127.0.0.1
+          & $usbip attach -r 127.0.0.1 -b 1-1
+          "attach exit: $LASTEXITCODE"
+          Start-Sleep 15
+          & $usbip port
+          Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match 'VID_30C9' } | Format-Table -AutoSize Status, Class, FriendlyName, InstanceId
+          Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match 'VID_30C9' } | ForEach-Object {
+            $_.InstanceId
+            Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName DEVPKEY_Device_DriverInfPath, DEVPKEY_Device_Service, DEVPKEY_Device_ProblemCode -ErrorAction SilentlyContinue | Format-Table -AutoSize KeyName, Data
+          }
+          Get-Content server.log, server.err -Tail 40
+      - name: DirectShow / Media Foundation view
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Get-Command ffmpeg -ErrorAction SilentlyContinue
+          ffmpeg -hide_banner -list_devices true -f dshow -i dummy
+          ffmpeg -hide_banner -f dshow -list_options true -i video="Integrated Camera"
+          Get-Content server.log, server.err -Tail 40
