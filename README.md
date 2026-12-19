@@ -30,6 +30,7 @@ target/debug/emuvc run -d lsusb:bug-report.txt -- ./app   # emulate a camera fro
 target/debug/emuvc selftest             # stream every format/frame in-process, check frames
 scripts/libuvc-test.sh                  # libuvc end-to-end suite (upstream master; LIBUVC_SRC=DIR: a checkout)
 scripts/vm-usbip-test.sh                # USB/IP vs the real kernel (uvcvideo, libusb), in a throwaway VM
+scripts/windows-usbip-test.sh           # USB/IP vs Windows (usbip-win2, WinUSB, libusb); docs/WINDOWS.md
 scripts/libuvc-coverage.sh              # libuvc coverage of the suite (gcov)
 cargo test
 ```
