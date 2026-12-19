@@ -6,6 +6,8 @@ use log::{info, warn};
 use crate::core::Bus;
 
 pub fn create_bus() -> Result<Bus, String> {
+    #[cfg(windows)]
+    fine_timers();
     let cfg = emuvc_devices::BusConfig::from_env()?;
     let host = Host::new(HostConfig {
         clock: cfg.clock,
@@ -39,4 +41,18 @@ pub fn create_bus() -> Result<Bus, String> {
         usbfs,
         cfg.usbfs_max_urb_bytes.map(u64::from),
     ))
+}
+
+/// Windows wakes up sleeping and timed-out threads on its 15.6 ms timer tick by default, so
+/// every short wait of the program (a 5 ms poll of the host, a transfer timeout) takes a tick.
+/// Real transfers complete on the kernel's events, not on the tick: ask for 1 ms, as media
+/// programs do, for the whole process.
+#[cfg(windows)]
+fn fine_timers() {
+    #[link(name = "winmm")]
+    unsafe extern "system" {
+        fn timeBeginPeriod(period: u32) -> u32;
+    }
+    // SAFETY: no pointers; the period stays until the process exits.
+    unsafe { timeBeginPeriod(1) };
 }

@@ -141,6 +141,57 @@ jobs:
       - if: always()
         run: rm -rf target/libuvc-* # see the libuvc job
 
+  libuvc-windows:
+    name: libuvc suite, Windows (MinGW)
+    runs-on: windows-latest
+    env:
+      # libuvc master doesn't build on Windows before libuvc#372 (and #373, uvc_open BUSY):
+      # drinkcat/libuvc windows-test holds both. Back to the workflow's defaults once merged.
+      LIBUVC_REPO: ${{ inputs.libuvc_repo || 'https://github.com/drinkcat/libuvc' }}
+      LIBUVC_REF: ${{ inputs.libuvc_ref || 'windows-test' }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install # the version in rust-toolchain.toml
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p emuvc-libusb
+      # UCRT64: the C runtime Rust's MSVC target uses too, so the shim and libuvc share one heap
+      # (libusb_free_transfer frees buffers libuvc allocated). See docs/WINDOWS.md.
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-libjpeg-turbo
+            mingw-w64-ucrt-x86_64-libusb
+      - name: libuvc suite
+        shell: msys2 {0}
+        env:
+          CMAKE_GENERATOR: Ninja
+        run: >-
+          LIBUVC_TEST_NAME=Windows LIBUVC_TEST_MARKDOWN="$(cygpath -u "$RUNNER_TEMP")/report.md"
+          LIBUVC_TEST_RESULTS="$(cygpath -u "$RUNNER_TEMP")/results.tsv" scripts/libuvc-test.sh
+      - name: libuvc build log
+        if: failure()
+        shell: msys2 {0}
+        run: cat target/libuvc-build.log || true
+      - name: Job summary
+        if: ${{ !cancelled() }}
+        shell: msys2 {0}
+        run: f="$(cygpath -u "$RUNNER_TEMP")/report.md"; if [ -f "$f" ]; then cat "$f" >> "$(cygpath -u "$GITHUB_STEP_SUMMARY")"; fi
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: report-3-windows
+          path: |
+            ${{ runner.temp }}/report.md
+            ${{ runner.temp }}/results.tsv
+          if-no-files-found: ignore
+
   # Posts the libuvc suite reports (counts, failures, known libuvc bugs, XPASS) as one pull request
   # comment, updated in place on later pushes. Not for pull requests from forks: their token is
   # read-only. The comment starts with the changes against main's run (scripts/report-diff.py):
@@ -148,7 +199,7 @@ jobs:
   # libuvc master: when libuvc moved between them, the comment says so first.
   report:
     name: libuvc results on the pull request
-    needs: [libuvc, libuvc-asan, libuvc-macos]
+    needs: [libuvc, libuvc-asan, libuvc-windows, libuvc-macos]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     permissions:

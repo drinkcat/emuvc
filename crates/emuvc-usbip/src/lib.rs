@@ -32,8 +32,10 @@
 pub mod client;
 pub mod proto;
 pub mod server;
+#[cfg(target_os = "linux")]
 pub mod vhci;
 
 pub use client::{RemoteDevice, import, list};
 pub use server::serve;
+#[cfg(target_os = "linux")]
 pub use vhci::attach_vhci;

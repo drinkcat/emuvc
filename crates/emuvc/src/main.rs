@@ -12,6 +12,7 @@
 
 mod meta;
 
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -114,7 +115,7 @@ enum Cmd {
         file: PathBuf,
     },
     /// Run a program against emulated devices (LD_PRELOADs the libusb shim; on macOS, puts it first
-    /// in DYLD_LIBRARY_PATH as libusb-1.0.0.dylib).
+    /// in DYLD_LIBRARY_PATH as libusb-1.0.0.dylib; on Windows, first in PATH as libusb-1.0.dll).
     Run {
         /// Device model (repeat for several; `generic:FILE` for a dump).
         #[arg(short, long)]
@@ -125,7 +126,8 @@ enum Cmd {
         /// realtime or virtual.
         #[arg(long)]
         clock: Option<String>,
-        /// Path to libemuvc_libusb.so (libemuvc_libusb.dylib on macOS; default: next to this binary).
+        /// Path to libemuvc_libusb.so (libemuvc_libusb.dylib on macOS, emuvc_libusb.dll on Windows;
+        /// default: next to this binary).
         #[arg(long)]
         shim: Option<PathBuf>,
         #[arg(trailing_var_arg = true, required = true)]
@@ -151,9 +153,12 @@ fn main() -> ExitCode {
             config,
             clock,
         } => usbip(&listen, device, config, clock),
+        #[cfg(target_os = "linux")]
         Cmd::UsbipAttach { server, busid } => emuvc_usbip::attach_vhci(server.as_str(), &busid)
             .map(|port| println!("attached {busid} to vhci port {port}"))
             .map_err(|e| format!("attach {busid}: {e}")),
+        #[cfg(not(target_os = "linux"))]
+        Cmd::UsbipAttach { .. } => Err("usbip-attach needs Linux's vhci-hcd".into()),
         Cmd::CheckFrames { format, size, file } => check_frames(&format, &size, &file),
         Cmd::CheckMeta {
             metadata_every,
@@ -400,6 +405,8 @@ fn run(
             .map_err(|e| e.to_string())?
             .with_file_name(if cfg!(target_os = "macos") {
                 "libemuvc_libusb.dylib"
+            } else if cfg!(windows) {
+                "emuvc_libusb.dll"
             } else {
                 "libemuvc_libusb.so"
             }),
@@ -426,7 +433,7 @@ fn run(
 }
 
 /// Runs `cmd` with the shim preloaded, in place of this process.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn exec_with_shim(
     mut cmd: std::process::Command,
     shim: &std::path::Path,
@@ -466,6 +473,35 @@ fn exec_with_shim(
         std::env::join_paths(path).map_err(|e| e.to_string())?,
     );
     Err(format!("{name}: {}", cmd.exec()))
+}
+
+/// Windows has no preloading: a program loads the first libusb-1.0.dll it finds, from its own
+/// directory, then the system ones, then PATH. Copy the shim under that name into a directory of
+/// its own, first in PATH, and run `cmd` to its end. A libusb-1.0.dll next to the program still wins.
+#[cfg(windows)]
+fn exec_with_shim(
+    mut cmd: std::process::Command,
+    shim: &std::path::Path,
+    name: &str,
+) -> Result<(), String> {
+    let dir = shim.with_file_name("emuvc-shim");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let dll = dir.join("libusb-1.0.dll");
+    std::fs::copy(shim, &dll).map_err(|e| format!("{}: {e}", dll.display()))?;
+    let mut path = vec![dir];
+    path.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    cmd.env(
+        "PATH",
+        std::env::join_paths(path).map_err(|e| e.to_string())?,
+    );
+    let status = cmd.status().map_err(|e| format!("{name}: {e}"))?;
+    match status.code() {
+        Some(0) => Ok(()),
+        Some(c) => std::process::exit(c),
+        None => Err(format!("{name}: {status}")),
+    }
 }
 
 fn usbip(
