@@ -116,3 +116,36 @@ fn each_configuration_has_its_own_functions() {
     set_configuration(&host, dev, 1);
     assert_eq!(probe_info(2), Err(UsbError::Stall));
 }
+
+/// `winusb = true`: a BOS (the C930e has none) announcing MS OS 2.0 descriptors that bind
+/// WinUSB to the video function only (interface 0), not to the audio one (interface 2).
+#[test]
+fn winusb_descriptors() {
+    let host = host();
+    let cfg = DeviceConfig {
+        winusb: true,
+        ..DeviceConfig::model(NAME)
+    };
+    let info = host.attach(build(&cfg).unwrap()).unwrap();
+    let get = |s: SetupPacket| host.control(info.id, s, &[], None).unwrap();
+    let dev = get(SetupPacket::new(0x80, 6, 0x0100, 0, 18));
+    assert_eq!(u16::from_le_bytes([dev[2], dev[3]]), 0x0201); // Windows reads a BOS from 2.01
+    let bos = get(SetupPacket::new(0x80, 6, 0x0f00, 0, 255));
+    assert_eq!(u16::from_le_bytes([bos[2], bos[3]]) as usize, bos.len());
+    let cap = msos::capability(&bos).unwrap();
+    let set = get(SetupPacket::new(
+        0xc0,
+        cap.vendor_code,
+        0,
+        msos::DESCRIPTOR_INDEX,
+        cap.total_length,
+    ));
+    assert_eq!(set.len(), cap.total_length as usize);
+    // One function subset (header type 2), for interface 0, binding WINUSB.
+    let functions: Vec<u8> = (0..set.len() - 4)
+        .filter(|&i| set[i..i + 4] == [8, 0, 2, 0])
+        .map(|i| set[i + 4])
+        .collect();
+    assert_eq!(functions, [0]);
+    assert!(set.windows(8).any(|w| w == b"WINUSB\0\0"));
+}

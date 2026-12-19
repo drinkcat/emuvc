@@ -73,6 +73,9 @@ pub fn build(cfg: &DeviceConfig) -> Result<Box<dyn UsbDevice>, String> {
     if cfg.winusb {
         dev.use_winusb();
     }
+    if let Some(pid) = cfg.wip_product_id {
+        dev.set_product_id(pid);
+    }
     Ok(if cfg.faults.is_empty() {
         Box::new(dev)
     } else {

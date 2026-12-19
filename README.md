@@ -30,6 +30,7 @@ target/debug/emuvc run -d lsusb:bug-report.txt -- ./app   # emulate a camera fro
 target/debug/emuvc selftest             # stream every format/frame in-process, check frames
 scripts/libuvc-test.sh                  # libuvc end-to-end suite (upstream master; LIBUVC_SRC=DIR: a checkout)
 scripts/vm-usbip-test.sh                # USB/IP vs the real kernel (uvcvideo, libusb), in a throwaway VM
+scripts/windows-usbip-test.sh           # USB/IP vs Windows (usbip-win2, WinUSB, libusb); docs/WINDOWS.md
 scripts/libuvc-coverage.sh              # libuvc coverage of the suite (gcov)
 cargo test
 ```
@@ -59,6 +60,7 @@ clock = "realtime"
 model = "luxvisions-30c9-0052"
 strip_dht = true                         # MJPEG without Huffman tables
 uvc = { no_eof = true }                  # UVC quirks: see StreamQuirks (clock: PTS/SCR, ClockQuirks)
+winusb = true                            # Windows: WinUSB on the video functions (libusb over USB/IP)
 
 [[device.fault]]                         # generic USB faults: see emuvc_usb::fault
 on = { iso_in = { ep = 0x81 } }

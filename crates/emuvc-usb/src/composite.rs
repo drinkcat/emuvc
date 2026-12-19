@@ -192,6 +192,11 @@ impl CompositeDevice {
     /// of the first configuration, or to the whole device when it has a single interface, through
     /// MS OS 2.0 descriptors, in place of its UVC driver: libusb and libuvc reach the device then.
     /// Replaces any MS OS 2.0 capability of the BOS, adding one (bcdUSB 2.01) when there is none.
+    /// WIP: another idProduct.
+    pub fn set_product_id(&mut self, pid: u16) {
+        self.desc.device[10..12].copy_from_slice(&pid.to_le_bytes());
+    }
+
     pub fn use_winusb(&mut self) {
         let Some(cfg) = self.desc.configs.first() else {
             return;

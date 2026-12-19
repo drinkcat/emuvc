@@ -7,7 +7,7 @@
 use emuvc_usb::desc::ConfigView;
 use emuvc_usb::{CompositeDevice, Descriptors, Speed};
 use emuvc_uvc::UvcFunction;
-use emuvc_uvc::control::{Control, region_of_interest};
+use emuvc_uvc::control::{Control, extension, region_of_interest};
 use emuvc_uvc::topology::{find_video_control_interfaces, parse_function};
 
 use crate::config::DeviceConfig;
@@ -357,6 +357,8 @@ fn dfu_interface(cfg: &mut ConfigBuilder) {
 /// Full descriptor set of the device (high speed).
 /// BOS from the real device: a Microsoft OS 2.0 platform capability
 /// (vendor code 1, 1248-byte descriptor set) and a firmware status capability.
+/// The descriptor set itself was not captured: a placeholder of its length answers
+/// Windows (see `emuvc_usb::msos`).
 const BOS: [u8; 41] = [
     0x05, 0x0f, 0x29, 0x00, 0x02, //
     0x1c, 0x10, 0x05, 0x00, 0xdf, 0x60, 0xdd, 0xd8, 0x89, 0x45, 0xc7, 0x4c, 0x9c, 0xd2, 0x65, 0x9d,
@@ -444,9 +446,11 @@ fn privacy() -> Control {
 }
 
 /// Extension unit controls: (unit, selector, GET_LEN, GET_INFO) as reported by the device.
+/// Extension unit controls: (unit, selector, length, GET_INFO), as measured on the real camera.
 fn xu_controls(uvc: &mut UvcFunction, table: &[(u8, u8, u16, u8)]) {
     for &(unit, sel, len, info) in table {
-        uvc.set_control(unit, sel, Control::raw(len).with_info(info));
+        let guid = uvc.extension_guid(unit).expect("an extension unit");
+        uvc.set_control(unit, sel, extension(&guid, sel, len).with_info(info));
     }
 }
 

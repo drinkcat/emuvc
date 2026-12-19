@@ -120,6 +120,8 @@ pub struct DeviceConfig {
     /// descriptors), so that libusb and libuvc reach the device over USB/IP. See
     /// `CompositeDevice::use_winusb`.
     pub winusb: bool,
+    /// WIP: another idProduct.
+    pub wip_product_id: Option<u16>,
 }
 
 impl DeviceConfig {

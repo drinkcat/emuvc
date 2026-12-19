@@ -354,3 +354,40 @@ fn quirks_change_probe() {
     assert_eq!(p.len(), 26);
     assert_eq!(&p[22..26], &[0, 0, 0, 0]);
 }
+
+/// Windows reads the MS OS 2.0 descriptor set the BOS announces, and fails the device if it
+/// stalls: the model has no copy of the real one, so a placeholder of the same length answers.
+#[test]
+fn ms_os20_descriptor_set() {
+    let host = host();
+    let info = attach(&host, &DeviceConfig::model("luxvisions-30c9-0052"));
+    let bos = host
+        .control(
+            info.id,
+            SetupPacket::new(0x80, 6, 0x0f00, 0, 255),
+            &[],
+            None,
+        )
+        .unwrap();
+    let cap = msos::capability(&bos).unwrap();
+    assert_eq!((cap.vendor_code, cap.total_length), (1, 1248));
+    let get = SetupPacket::new(0xc0, cap.vendor_code, 0, msos::DESCRIPTOR_INDEX, 1248);
+    let set = host.control(info.id, get, &[], None).unwrap();
+    assert_eq!(set.len(), 1248);
+    assert_eq!(set[..10], [10, 0, 0, 0, 0, 0, 3, 6, 0xe0, 0x04]);
+    // Other indexes of the vendor request are not the set.
+    let other = SetupPacket::new(0xc0, cap.vendor_code, 0, 8, 64);
+    assert!(host.control(info.id, other, &[], None).is_err());
+}
+
+/// MSXU_CONTROL_METADATA (Microsoft's extension unit, 5 in RGB, 7 in IR): no metadata. Windows
+/// enables the GET_MAX it reads, and Media Foundation then never gets a frame from the camera.
+#[test]
+fn msxu_metadata_is_none() {
+    let host = host();
+    let info = attach(&host, &DeviceConfig::model("luxvisions-30c9-0052"));
+    for (unit, iface) in [(5, 0), (7, 2)] {
+        let max = uvc_get(&host, info.id, GET_MAX, unit, 0x09, iface, 4).unwrap();
+        assert_eq!(max, [0; 4], "unit {unit}");
+    }
+}

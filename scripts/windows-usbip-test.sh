@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2329,SC1003 # functions run through check; the backslashes are regexes
 # USB/IP against Windows: `emuvc usbip` attached with usbip-win2, the cameras bound by Windows'
-# own drivers (usbccgp, usbvideo, WinUSB), and libuvc through the real libusb (WinUSB backend).
+# own drivers (usbccgp, usbvideo, WinUSB), libuvc through the real libusb (WinUSB backend), and
+# Windows' camera APIs (DirectShow with ffmpeg, Media Foundation) through usbvideo.
 # The Windows counterpart of scripts/vm-usbip-test.sh, for an MSYS2 (UCRT64) shell on a
 # throwaway Windows machine such as a CI runner: it needs administrator rights and usbip-win2
 # installed (CI: the release installer, silently), and the libuvc build of
@@ -49,16 +51,39 @@ winusb = true
 [[device]]
 model = "luxvisions-30c9-0052"
 
+# WIP variants of the Luxvisions.
 [[device]]
-model = "synthetic"
-product = "Synthetic usbvideo"
-synthetic = { product_id = 0x0002 }
+model = "luxvisions-30c9-0052"
+wip_product_id = 0x0055 # MSXU exposure and EV compensation synchronous
+[[device.control]]
+entity = 5
+selector = 2
+info = 0x03
+[[device.control]]
+entity = 5
+selector = 3
+info = 0x03
+
+[[device]]
+model = "luxvisions-30c9-0052"
+wip_product_id = 0x0056 # no MSXU (GUIDs changed)
+[[device.patch]]
+target = { iface = "vc", subtype = 0x06 }
+every = true
+set = [[4, 0x00]]
+
+[[device]]
+model = "luxvisions-30c9-0052"
+wip_product_id = 0x0057 # MSXU exposure and EV compensation read-only
+[[device.control]]
+entity = 5
+selector = 2
+info = 0x01
+[[device.control]]
+entity = 5
+selector = 3
+info = 0x01
 EOF
-# WIP: the Luxvisions descriptors as a generic device, without BOS (bcdUSB 2.00), PID 0x0053.
-printf '\n[[device]]\nmodel = "generic"\ndescriptors = "%s"\n' "$(cygpath -m "$ROOT/scripts/wip/30c9_0053-nobos.descriptors.bin")" >>"$WORK/usbip.toml"
-# WIP: and again, PID 0x0054, with every extension unit's GUID changed (no Microsoft XU).
-printf '\n[[device]]\nmodel = "generic"\ndescriptors = "%s"\n[[device.patch]]\ntarget = { iface = "vc", subtype = 0x06 }\nevery = true\nset = [[4, 0x00]]\n' "$(cygpath -m "$ROOT/scripts/wip/30c9_0054-nobos.descriptors.bin")" >>"$WORK/usbip.toml"
-cat "$WORK/usbip.toml"
 # The server lives as long as this script: CI kills what a step leaves behind.
 EMUVC_LOG="${EMUVC_LOG:-info,emuvc_uvc::function=debug}" "$EMUVC" usbip -c "$WORK/usbip.toml" >"$WORK/usbip.log" 2>&1 &
 server=$!
@@ -75,8 +100,8 @@ service() {
 }
 # wait_service PATTERN SERVICE: the function is bound to SERVICE and started (OK), within 30 s.
 wait_service() {
-  local i s
-  for i in $(seq 30); do
+  local s
+  for _ in $(seq 30); do
     s=$(service "$1")
     [ "$s" = "$2 OK" ] && return 0
     sleep 1
@@ -93,7 +118,6 @@ check wait_service 'VID_046D&PID_0843&MI_00' WINUSB
 check wait_service 'VID_30C9&PID_0052\\' usbccgp
 check wait_service 'VID_30C9&PID_0052&MI_00' usbvideo
 check wait_service 'VID_30C9&PID_0052&MI_02' usbvideo
-check wait_service 'VID_30C9&PID_0053&MI_00' usbvideo
 ps "Get-PnpDevice -PresentOnly | Where-Object { \$_.InstanceId -match 'VID_(1209|046D|30C9)' } |
   Sort-Object InstanceId | Format-Table -AutoSize Status, Class, FriendlyName, InstanceId"
 
@@ -110,8 +134,8 @@ check "$TESTS/stream_test.exe" -d 046d:0843 -f yuyv -s 640x480 -r 30 -n 30 -t 20
 check "$TESTS/stream_test.exe" -d 046d:0843 --controls
 check "$TESTS/api_test.exe" -d 1209:0001 info controls
 
-# WIP: DirectShow and Media Foundation, through usbvideo (Luxvisions).
-# Desktop apps' camera consent: Deny for the runner's user (HKCU), and both APIs then fail to open.
+step "DirectShow and Media Foundation (usbvideo: the Luxvisions)"
+# Windows denies camera access to desktop programs for the runner's user: allow it.
 cat >"$WORK/consent.ps1" <<'PS'
 foreach ($r in 'HKLM:', 'HKCU:') {
   $k = "$r\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam"
@@ -120,53 +144,38 @@ foreach ($r in 'HKLM:', 'HKCU:') {
   Set-ItemProperty "$k\NonPackaged" -Name Value -Value Allow
 }
 PS
-powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$WORK/consent.ps1")" | tr -d '\r'
-gcc -O1 -o "$WORK/mfenum.exe" "$ROOT/scripts/wip/mfenum.c" -lmfplat -lmf -lmfreadwrite -lmfuuid -lole32
-# new_log: the server log lines since the last call (Luxvisions, streaming only).
-log_at=0
-new_log() {
-  local n; n=$(wc -l <"$WORK/usbip.log")
-  tail -n +$((log_at + 1)) "$WORK/usbip.log" | head -n $((n - log_at)) | grep -iE 'lux|30c9|stream|alt|interface' | grep -vE 'SETUP\[(a1|21) ' | tail -n 15 | sed 's/^/    server: /'
-  log_at=$n
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$WORK/consent.ps1")"
+gcc -O1 -Wall -o "$WORK/mf_capture.exe" "$ROOT/tests/windows/mf_capture.c" -lmfplat -lmf -lmfreadwrite -lmfuuid -lole32 || fail=1
+# capture FRAMES_FILE CHECK_FORMAT SIZE COMMAND...: COMMAND writes raw frames, check-frames reads them.
+capture() {
+  local file=$1 fmt=$2 size=$3; shift 3
+  rm -f "$file"
+  check "$@"
+  check "$EMUVC" check-frames -f "$fmt" -s "$size" "$file"
 }
-new_log >/dev/null
-
-step "WIP: DirectShow"
-ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1 | grep '"'
-ffmpeg -hide_banner -f dshow -list_options true -i video="Integrated Camera" 2>&1 | grep -E 'yuyv422.*640x480|mjpeg.*640x480' | sort -u
-ffmpeg -hide_banner -f dshow -list_options true -i video="Integrated IR Camera" 2>&1 | grep -E 'vcodec|pixel_format' | sort -u | head
-dshow() { # NAME OUT_FMT CHECK_FMT SIZE INPUT_OPTS...
-  local name=$1 fmt=$2 cf=$3 size=$4; shift 4
-  rm -f "$WORK/ds.raw"
-  timeout 60 ffmpeg -hide_banner -loglevel warning -f dshow -video_size "$size" "$@" -i video="$name" \
-    -frames:v 30 -f rawvideo -pix_fmt "$fmt" "$WORK/ds.raw"
-  echo "  ffmpeg rc=$? $(stat -c %s "$WORK/ds.raw" 2>/dev/null) bytes"
-  check "$EMUVC" check-frames -f "$cf" -s "$size" "$WORK/ds.raw"
-  new_log
+# DirectShow (ffmpeg): YUYV, and MJPEG decoded by ffmpeg (the stamp survives the JPEG).
+dshow() { # NAME INPUT_OPTIONS...
+  local name=$1; shift
+  timeout 60 ffmpeg -hide_banner -loglevel error -y -f dshow -video_size 640x480 "$@" -i video="$name" \
+    -frames:v 30 -f rawvideo -pix_fmt yuyv422 "$WORK/dshow.yuyv"
 }
-dshow "Integrated Camera" yuyv422 yuyv 640x480 -pixel_format yuyv422
-dshow "Integrated Camera" yuyv422 yuyv 640x480 -vcodec mjpeg
-dshow "Integrated IR Camera" gray grey 640x360
-dshow "Synthetic usbvideo" yuyv422 yuyv 640x480 -pixel_format yuyv422
+ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1 | grep '"' || true
+capture "$WORK/dshow.yuyv" yuyv 640x480 dshow "Integrated Camera" -pixel_format yuyv422
+capture "$WORK/dshow.yuyv" yuyv 640x480 dshow "Integrated Camera" -vcodec mjpeg
+# Media Foundation, through the Frame Server (mf_capture gives up after 20 s without a frame):
+# the RGB function in YUY2, the IR one in L8.
+"$WORK/mf_capture.exe"
+capture "$WORK/mf.yuyv" yuyv 640x480 "$WORK/mf_capture.exe" 'vid_30c9&pid_0052&mi_00' YUY2 640x480 30 "$WORK/mf.yuyv"
+capture "$WORK/mf.grey" grey 640x360 "$WORK/mf_capture.exe" 'vid_30c9&pid_0052&mi_02' L8 640x360 15 "$WORK/mf.grey"
 
-step "WIP: Media Foundation"
-"$WORK/mfenum.exe" | grep -vE 'type ([3-9]|1[0-9]+):'
-while IFS='|' read -r dev type size; do
-  echo "-- mfenum $dev $type $size"
-  # shellcheck disable=SC2086
+step "WIP: Media Foundation on the variants"
+for pid in 0052 0055 0057 0056; do
+  echo "-- $pid"
   n0=$(wc -l <"$WORK/usbip.log")
-  timeout 60 "$WORK/mfenum.exe" "$dev" $type $size; echo "  rc=$?"
-  tail -n +$((n0 + 1)) "$WORK/usbip.log" | grep 'emuvc_uvc::function' | sed -E 's/^\[[^]]*\] *//; s/ -> .*//' | sort | uniq -c | sort -rn | head -n 25 | sed 's/^/    ctrl: /'
-  new_log
-done <<'LIST'
-pid_0052&mi_00|YUY2|640x480
-pid_0053&mi_00|YUY2|640x480
-pid_0054&mi_00|YUY2|640x480
-pid_0054&mi_02||
-pid_0002|YUY2|640x480
-LIST
-ps "Get-WinEvent -LogName Application -MaxEvents 200 -ErrorAction SilentlyContinue | Where-Object { \$_.ProviderName -match 'FrameServer|Camera|Media|Application Error' } | Select-Object -First 8 | Format-List TimeCreated, ProviderName, Id, Message"
-ps "Get-WinEvent -ListLog *Camera*, *FrameServer*, *MediaFoundation* -ErrorAction SilentlyContinue | Where-Object RecordCount | ForEach-Object { '== ' + \$_.LogName; Get-WinEvent -LogName \$_.LogName -MaxEvents 15 | Format-Table -AutoSize -Wrap TimeCreated, Id, LevelDisplayName, Message }"
+  "$WORK/mf_capture.exe" "vid_30c9&pid_$pid&mi_00" YUY2 640x480 10 "$WORK/v.yuyv"; echo "  rc=$?"
+  sleep 1
+  tail -n +$((n0 + 1)) "$WORK/usbip.log" | grep -E 'emuvc_uvc::(function|stream)' | sed -E 's/^\[[^]]*Z //' | head -n 40 | cut -c1-160 | sed 's/^/    /'
+done
 
 step "server log"
 grep -vE 'emuvc_uvc::function|SETUP\[(a1|21) ' "$WORK/usbip.log" | tail -n 40

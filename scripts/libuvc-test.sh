@@ -73,7 +73,7 @@ cmake -S "$LIBUVC_SRC" -B "$BUILD" -DCMAKE_BUILD_TYPE=Debug ${LIBUVC_CMAKE_FLAGS
 cmake --build "$BUILD" -j"$(nproc)" >>"$ROOT/target/libuvc-build.log" 2>&1 \
   || { tail -20 "$ROOT/target/libuvc-build.log"; exit 2; }
 mkdir -p "$OUT"
-RPATH=(-Wl,-rpath,"$BUILD")
+RPATH=("-Wl,-rpath,$BUILD")
 if [ $WINDOWS = 1 ]; then
   RPATH=()
   cp "$BUILD"/libuvc*.dll "$OUT/"
@@ -93,6 +93,7 @@ cc -g -O1 -Wall -Wextra ${LIBUVC_TEST_CFLAGS:-} -o "$OUT/api_test" "$ROOT/tests/
 PASS=0; FAIL=0; XFAIL=0
 FAILED=() # "name rc" of failed cases
 BUGS=(); FIXED=() # "name|reference" of known libuvc bugs: still failing / passing now
+# Not $TMP: MSYS2 exports it, and Windows programs would take this file for their temporary directory.
 CASE_OUT="$(mktemp)"; trap 'rm -f "$CASE_OUT"' EXIT
 
 # run_case NAME EXPECT [VAR=val ...] -- stream_test args...
