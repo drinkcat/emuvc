@@ -64,7 +64,27 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup toolchain install # the version in rust-toolchain.toml
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build -p emuvc
+      - run: cargo build -p emuvc -p emuvc-libusb
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-libjpeg-turbo
+            mingw-w64-ucrt-x86_64-libusb
+      - name: Build libuvc and the test programs
+        shell: msys2 {0}
+        env:
+          CMAKE_GENERATOR: Ninja
+        run: |
+          scripts/libuvc-test.sh -k '^no-such-case$'
+          # The real libusb (MSYS2's, in PATH), not the shim.
+          rm target/libuvc-build/tests/libusb-1.0.dll
       - name: Install usbip-win2
         shell: pwsh
         run: |
@@ -72,46 +92,56 @@ jobs:
           Invoke-WebRequest "https://github.com/vadimgrn/usbip-win2/releases/download/v.$v/USBip-$v-x64.exe" -OutFile usbip-setup.exe
           $p = Start-Process -Wait -PassThru .\usbip-setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=usbip-install.log'
           "installer exit code: $($p.ExitCode)"
-          Get-Content usbip-install.log -Tail 60
-          Get-ChildItem 'C:\Program Files\USBip' -Recurse | Select-Object FullName
-          pnputil /enum-drivers | Select-String -Context 0,6 usbip
-          Get-PnpDevice | Where-Object { $_.FriendlyName -match 'usbip' -or $_.InstanceId -match 'usbip' } | Format-List
-      - name: Attach an emulated camera
+      - name: Attach emulated cameras
         shell: pwsh
         run: |
-          $usbip = (Get-ChildItem 'C:\Program Files\USBip' -Recurse -Filter usbip.exe | Select-Object -First 1).FullName
-          "usbip: $usbip"
+          @"
+          [[device]]
+          model = "synthetic"
+          winusb = true
+          [[device]]
+          model = "logitech-046d-0843"
+          winusb = true
+          [[device]]
+          model = "luxvisions-30c9-0052"
+          "@ | Set-Content usbip.toml
           $env:EMUVC_LOG = 'debug'
-          Start-Process target\debug\emuvc.exe -ArgumentList 'usbip','-d','logitech-046d-0843','-d','synthetic','-d','luxvisions-30c9-0052' -RedirectStandardOutput server.log -RedirectStandardError server.err
+          Start-Process target\debug\emuvc.exe -ArgumentList 'usbip','-c','usbip.toml' -RedirectStandardOutput server.log -RedirectStandardError server.err
           Start-Sleep 3
-          Get-Content server.log, server.err
-          & $usbip list -r 127.0.0.1
+          Get-Content server.log
+          $usbip = 'C:\Program Files\USBip\usbip.exe'
           foreach ($b in '1-1', '1-2', '1-3') {
             & $usbip attach -r 127.0.0.1 -b $b
             "attach $b exit: $LASTEXITCODE"
           }
           Start-Sleep 15
-          & $usbip port
-          Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match 'VID_(30C9|046D|1D6B|CAFE)' -or $_.Class -in 'Camera', 'Image' } | Format-Table -AutoSize Status, Class, FriendlyName, InstanceId
-          Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match 'VID_(30C9|046D|1D6B|CAFE)' -or $_.Class -in 'Camera', 'Image' } | ForEach-Object {
-            $_.InstanceId
-            Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName DEVPKEY_Device_DriverInfPath, DEVPKEY_Device_Service, DEVPKEY_Device_ProblemCode, DEVPKEY_Device_ProblemStatus -ErrorAction SilentlyContinue | Format-Table -AutoSize KeyName, Data
+          Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match 'VID_(30C9|046D|1209)' } | Sort-Object InstanceId | ForEach-Object {
+            $p = Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName DEVPKEY_Device_Service, DEVPKEY_Device_ProblemCode -ErrorAction SilentlyContinue
+            "{0,-6} {1,-10} {2,-10} {3,-4} {4}" -f $_.Status, $_.Class, $p[0].Data, $p[1].Data, $_.InstanceId
           }
-          Get-Content server.log, server.err | Select-String -NotMatch 'SETUP\[a1 81|SETUP\[21 01' | Select-Object -Last 150
-          Get-WinEvent -LogName 'Microsoft-Windows-Kernel-PnP/Configuration' -MaxEvents 30 -ErrorAction SilentlyContinue | Format-List TimeCreated, Id, Message
-      - name: DirectShow / Media Foundation view
+          Get-Content server.err | Select-String 'SETUP\[(80 06 wValue=0f|c0 )' | Select-Object -First 20
+      - name: libuvc with the real libusb (WinUSB)
+        shell: msys2 {0}
+        continue-on-error: true
+        run: |
+          T=target/libuvc-build/tests
+          $T/stream_test --list
+          $T/stream_test -d 1209:0001 -f yuyv -s 640x480 -r 30 -n 30 -t 20
+          $T/stream_test -d 1209:0001 -f mjpeg -s 640x480 -r 30 -n 30 -t 20
+          $T/stream_test -d 046d:0843 -f mjpeg -s 1280x720 -r 30 -n 30 -t 20
+          $T/stream_test -d 046d:0843 --controls
+          $T/api_test -d 1209:0001 info controls
+      - name: Media Foundation on Windows Server
         shell: pwsh
         continue-on-error: true
         run: |
-          choco install ffmpeg -y --no-progress | Select-Object -Last 3
+          Get-WindowsFeature *Media* | Format-Table Name, InstallState
+          Install-WindowsFeature Server-Media-Foundation | Format-List
+          Get-Service *FrameServer*, *camsvc* -ErrorAction SilentlyContinue | Format-Table Name, Status, StartType
+          choco install ffmpeg -y --no-progress | Select-Object -Last 1
           $env:PATH = [System.Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';' + $env:PATH
           ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1
-          $names = ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1 | Select-String '"(.*)" \(video\)' | ForEach-Object { $_.Matches[0].Groups[1].Value }
-          foreach ($n in $names) {
-            "== $n"
-            ffmpeg -hide_banner -f dshow -list_options true -i "video=$n" 2>&1 | Select-Object -First 40
-            ffmpeg -hide_banner -y -f dshow -video_size 640x480 -pixel_format yuyv422 -i "video=$n" -frames:v 30 -f rawvideo -pix_fmt yuyv422 "cap-$($n -replace '\W','_').yuv" 2>&1 | Select-Object -Last 15
-            Get-ChildItem cap-*.yuv | Format-Table Name, Length
-          }
-          foreach ($f in Get-ChildItem cap-*.yuv) { target\debug\emuvc.exe check-frames -f yuyv -s 640x480 $f.FullName }
-          Get-Content server.log, server.err | Select-Object -Last 30
+      - name: Server log
+        if: always()
+        shell: pwsh
+        run: Get-Content server.err -ErrorAction SilentlyContinue | Select-String -NotMatch 'emuvc_uvc::function|SETUP\[(a1|21) ' | Select-Object -Last 120

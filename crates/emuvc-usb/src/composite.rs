@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::desc::{self, ConfigView, DeviceDescriptor, dtype};
+use crate::msos;
 use crate::device::{
     BusTime, ControlReply, Ctx, EndpointInfo, InReply, IsoReply, OutReply, UsbDevice,
 };
@@ -71,6 +72,9 @@ pub struct Descriptors {
     /// Full configuration descriptors (index order).
     pub configs: Vec<Vec<u8>>,
     pub bos: Option<Vec<u8>>,
+    /// The Microsoft OS 2.0 descriptor set the BOS advertises (see [`crate::msos`]). Without
+    /// one, a valid placeholder of the advertised length answers Windows.
+    pub ms_os20: Option<Vec<u8>>,
     /// String descriptors by index (index 0, the LANGID list, is built from `langids`).
     pub strings: BTreeMap<u8, String>,
     pub langids: Vec<u16>,
@@ -182,6 +186,44 @@ impl CompositeDevice {
         mut f: impl FnMut(&mut Vec<u8>) -> Result<(), E>,
     ) -> Result<(), E> {
         self.desc.configs.iter_mut().try_for_each(&mut f)
+    }
+
+    /// Makes Windows bind WinUSB to the video functions (interface associations of class 0x0e)
+    /// of the first configuration, or to the whole device when it has a single interface, through
+    /// MS OS 2.0 descriptors, in place of its UVC driver: libusb and libuvc reach the device then.
+    /// Replaces any MS OS 2.0 capability of the BOS, adding one (bcdUSB 2.01) when there is none.
+    pub fn use_winusb(&mut self) {
+        let Some(cfg) = self.desc.configs.first() else {
+            return;
+        };
+        let mut firsts = Vec::new();
+        let mut interfaces = 0;
+        let mut i = 0;
+        while i + 2 <= cfg.len() && cfg[i] >= 2 {
+            let d = &cfg[i..(i + cfg[i] as usize).min(cfg.len())];
+            if d[1] == dtype::INTERFACE_ASSOCIATION && d.len() >= 8 && d[4] == 0x0e {
+                firsts.push(d[2]);
+            }
+            if d[1] == dtype::INTERFACE && d.len() >= 4 && d[3] == 0 {
+                interfaces += 1;
+            }
+            i += cfg[i] as usize;
+        }
+        let guid = |iface: u8| format!("{{8f1c1e4a-6f3b-4d5e-9b1a-7c3e5d0a00{iface:02x}}}");
+        let set = if interfaces <= 1 {
+            msos::winusb_device_set(&guid(0))
+        } else {
+            msos::winusb_set(&firsts, guid)
+        };
+        let mut bos = self.desc.bos.clone().unwrap_or_else(|| vec![5, dtype::BOS, 5, 0, 0]);
+        let cap = msos::capability_descriptor(set.len() as u16, msos::WINUSB_VENDOR_CODE);
+        msos::replace_capability(&mut bos, &cap);
+        self.desc.bos = Some(bos);
+        self.desc.ms_os20 = Some(set);
+        let dev = &mut self.desc.device;
+        if dev.len() >= 4 && u16::from_le_bytes([dev[2], dev[3]]) < 0x0201 {
+            dev[2..4].copy_from_slice(&0x0201u16.to_le_bytes());
+        }
     }
 
     fn view(&self) -> Option<&ConfigView> {
@@ -401,6 +443,23 @@ impl CompositeDevice {
         }
     }
 
+    /// The MS OS 2.0 descriptor set request, when the BOS advertises one.
+    fn ms_os20_request(&self, setup: &SetupPacket) -> Option<ControlReply> {
+        let cap = msos::capability(self.desc.bos.as_deref()?)?;
+        if setup.request_type != 0xc0
+            || setup.request != cap.vendor_code
+            || setup.index != msos::DESCRIPTOR_INDEX
+        {
+            return None;
+        }
+        let mut set = match &self.desc.ms_os20 {
+            Some(s) => s.clone(),
+            None => msos::placeholder_set(cap.total_length)?,
+        };
+        set.truncate(setup.length as usize);
+        Some(ControlReply::data(set))
+    }
+
     fn route_interface(&mut self, cx: &mut Ctx, setup: &SetupPacket, data: &[u8]) -> ControlReply {
         match self.slot_for_interface(setup.index as u8) {
             Some(s) => self.slots[s].func.control(cx, setup, data),
@@ -444,6 +503,9 @@ impl UsbDevice for CompositeDevice {
     }
 
     fn control(&mut self, cx: &mut Ctx, setup: &SetupPacket, data: &[u8]) -> ControlReply {
+        if let Some(set) = self.ms_os20_request(setup) {
+            return set;
+        }
         match (setup.kind(), setup.recipient()) {
             (RequestKind::Standard, _) => self.standard(cx, setup, data),
             (_, Recipient::Interface) => self.route_interface(cx, setup, data),

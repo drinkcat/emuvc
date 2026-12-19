@@ -116,6 +116,10 @@ pub struct DeviceConfig {
     /// `echo N > bConfigurationValue` (libusb shim; default: the first configuration). Over
     /// USB/IP the kernel chooses.
     pub configuration: Option<u8>,
+    /// Windows: bind WinUSB to the video functions in place of the UVC driver (MS OS 2.0
+    /// descriptors), so that libusb and libuvc reach the device over USB/IP. See
+    /// `CompositeDevice::use_winusb`.
+    pub winusb: bool,
 }
 
 impl DeviceConfig {
