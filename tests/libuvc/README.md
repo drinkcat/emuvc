@@ -53,6 +53,11 @@ Runs libuvc (built out of tree, never modified) against the emuvc libusb shim
   `desc-cs-after-endpoint` puts the VS descriptors after the bulk endpoint, where uvcvideo finds them and
   libuvc does since libuvc#371. `api-uvlook-mini` streams the camera of libuvc#371 with that layout, from its
   `lsusb -v` dump (`tests/fixtures/lsusb/issues`).
+  `desc-cs-after-endpoint-ss*` put them after a SuperSpeed bulk endpoint and its companion, which both libusb
+  and the kernel hand over first in the endpoint's extra bytes. uvcvideo then doesn't look there (it wants a
+  CS_INTERFACE descriptor first) and refuses the camera. libuvc reads the companion's bMaxBurst as a VS
+  subtype: 15, what SuperSpeed bulk cameras use, is no subtype and is skipped, so libuvc streams; 7
+  (`-burst7`, a known bug) is parsed as a 6-byte VS_FRAME_MJPEG, rejected, and the camera doesn't open.
   `usbfs-*.toml` lower usbfs's memory limit in the shim (`usbfs_memory_mb`, 16 MiB by default as on
   Linux), or refuse large URBs as some Android kernels do (`usbfs_max_urb_bytes`): a submit past either
   fails with ENOMEM, as an I/O error for isochronous transfers (libusb's "submiturb failed, errno=12").

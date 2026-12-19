@@ -315,6 +315,14 @@ CHECK_RE='^RESULT mode=poll ' TEST_BIN=api_test run_case api-desc-cs-after-endpo
 # UVC 1.0, bulk), whose MJPEG and YUYV formats libuvc must find and stream.
 CHECK_RE='^RESULT mode=poll ' TEST_BIN=api_test run_case api-uvlook-mini pass \
   EMUVC_DEVICE="lsusb:$ROOT/tests/fixtures/lsusb/issues/371-13d3_784b.txt" $V -- -d 13d3:784b info poll
+# The same layout on SuperSpeed: libusb hands over the endpoint's SuperSpeed companion first, then the VS
+# descriptors. libuvc reads the companion's bMaxBurst as a VS subtype. 15, what SuperSpeed bulk cameras use,
+# is no subtype and is skipped: libuvc must stream. 7 is parsed as a 6-byte VS_FRAME_MJPEG descriptor and
+# rejected, so the camera doesn't open. uvcvideo refuses both (the VM test): it looks for the VS descriptors
+# after the endpoint only when the first descriptor there is a CS_INTERFACE one.
+CHECK_RE='^RESULT mode=poll ' TEST_BIN=api_test run_case api-desc-cs-after-endpoint-ss pass EMUVC_CONFIG="$CFG/desc-cs-after-endpoint-ss.toml" $V -- poll
+BUG="class-specific VS descriptors after a SuperSpeed endpoint and its companion, bMaxBurst 7: uvc_parse_vs() doesn't check bDescriptorType, parses the companion as a VS_FRAME_MJPEG descriptor and rejects it, and uvc_open() fails" \
+  CHECK_RE='^RESULT mode=poll ' TEST_BIN=api_test run_case api-desc-cs-after-endpoint-ss-burst7 bug EMUVC_CONFIG="$CFG/desc-cs-after-endpoint-ss-burst7.toml" $V -- poll
 # Probe replies uvcvideo copes with (uvc_fixup_video_ctrl, uvc_v4l2_try_format): libuvc must stream.
 BUG="probe reply with dwMaxPayloadTransferSize 0xffff0400: no alternate setting fits, libuvc can't stream" \
   CHECK_RE='^RESULT mode=poll ' TEST_BIN=api_test run_case api-max-payload-huge bug EMUVC_CONFIG="$CFG/max-payload-huge.toml" -- poll

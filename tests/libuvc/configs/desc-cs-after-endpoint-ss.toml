@@ -1,0 +1,15 @@
+# desc-cs-after-endpoint on SuperSpeed: the class-specific VideoStreaming descriptors after the bulk
+# endpoint and its SuperSpeed companion. libusb (and the kernel) hand the companion over first in the
+# endpoint's extra bytes. Its bMaxBurst, 15 here as on SuperSpeed bulk cameras, is at the offset of a
+# class-specific descriptor's subtype, which libuvc doesn't know: it skips it. uvcvideo refuses the camera.
+[[device]]
+model = "synthetic"
+synthetic = { speed = "super", transfer = "bulk" }
+
+[[device.patch]]
+target = { iface = "vs", descriptor = "endpoint" }
+move_before = { iface = "vs", subtype = 0x01 }  # VS input header
+
+[[device.patch]]
+target = { iface = "vs", descriptor = "companion" }
+move_before = { iface = "vs", subtype = 0x01 }

@@ -16,8 +16,9 @@
 //! insert_before = [5, 0x24, 0x20, 0, 0]
 //! ```
 //!
-//! `descriptor = "interface"` or `"endpoint"` in a target selects the standard interface or
-//! endpoint descriptors of video interfaces instead (`subtype` unused), and `every = true`
+//! `descriptor = "interface"`, `"endpoint"` or `"companion"` in a target selects the standard
+//! interface or endpoint descriptors, or the SuperSpeed endpoint companions, of video interfaces
+//! instead (`subtype` unused), and `every = true`
 //! applies `set` to every descriptor the target matches:
 //!
 //! ```toml
@@ -68,6 +69,8 @@ pub enum DescKind {
     Interface,
     /// The standard endpoint descriptors.
     Endpoint,
+    /// The SuperSpeed endpoint companion descriptors (one after each endpoint).
+    Companion,
 }
 
 /// The `nth` (0-based) descriptor of a kind in VideoControl or VideoStreaming interfaces:
@@ -152,6 +155,7 @@ fn matches(d: &Desc, t: &Target) -> bool {
             DescKind::Cs => is_cs(d) && d.bytes[2] == t.subtype,
             DescKind::Interface => d.bytes[1] == dtype::INTERFACE,
             DescKind::Endpoint => d.bytes[1] == dtype::ENDPOINT,
+            DescKind::Companion => d.bytes[1] == dtype::SS_ENDPOINT_COMPANION,
         }
 }
 
@@ -451,6 +455,40 @@ mod tests {
         assert_eq!(types[4..], [i, e, cs, cs, cs, cs]);
         // wTotalLength of the configuration, and of the input header (class-specific bytes only).
         assert_eq!((total(&c), descs[6].bytes[4]), (n as usize, 20));
+    }
+
+    #[test]
+    fn endpoint_and_companion_before_class_descriptors() {
+        // A SuperSpeed bulk endpoint and its companion: moved one after the other, the companion
+        // still follows its endpoint, and its bMaxBurst is patched.
+        let mut c = sample();
+        c.extend([7, dtype::ENDPOINT, 0x81, 2, 0, 4, 0]);
+        c.extend([6, dtype::SS_ENDPOINT_COMPANION, 15, 0, 0, 0]);
+        let n = c.len() as u16;
+        c[2..4].copy_from_slice(&n.to_le_bytes());
+        let p = |kind: &str, set: &str| -> DescriptorPatch {
+            toml::from_str(&format!(
+                "target = {{ iface = \"vs\", descriptor = \"{kind}\" }}\n\
+                 move_before = {{ iface = \"vs\", subtype = 1 }}\n{set}"
+            ))
+            .unwrap()
+        };
+        apply(
+            &mut c,
+            &[p("endpoint", ""), p("companion", "set = [[2, 7]]")],
+        )
+        .unwrap();
+        let descs = split(&c).unwrap();
+        let types: Vec<u8> = descs.iter().map(|d| d.bytes[1]).collect();
+        let (i, e, s, cs) = (
+            dtype::INTERFACE,
+            dtype::ENDPOINT,
+            dtype::SS_ENDPOINT_COMPANION,
+            CS_INTERFACE,
+        );
+        assert_eq!(types[4..], [i, e, s, cs, cs, cs, cs]);
+        assert_eq!(descs[6].bytes[2], 7);
+        assert_eq!(total(&c), n as usize);
     }
 
     #[test]
