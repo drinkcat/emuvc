@@ -9,10 +9,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::desc::{self, ConfigView, DeviceDescriptor, dtype};
-use crate::msos;
 use crate::device::{
     BusTime, ControlReply, Ctx, EndpointInfo, InReply, IsoReply, OutReply, UsbDevice,
 };
+use crate::msos;
 use crate::status::UsbError;
 use crate::types::{
     Direction, Recipient, RequestKind, SetupPacket, Speed, TransferType, feature, std_request,
@@ -215,7 +215,11 @@ impl CompositeDevice {
         } else {
             msos::winusb_set(&firsts, guid)
         };
-        let mut bos = self.desc.bos.clone().unwrap_or_else(|| vec![5, dtype::BOS, 5, 0, 0]);
+        let mut bos = self
+            .desc
+            .bos
+            .clone()
+            .unwrap_or_else(|| vec![5, dtype::BOS, 5, 0, 0]);
         let cap = msos::capability_descriptor(set.len() as u16, msos::WINUSB_VENDOR_CODE);
         msos::replace_capability(&mut bos, &cap);
         self.desc.bos = Some(bos);
