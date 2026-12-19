@@ -105,14 +105,14 @@ camera_apis() {
   local c
   for c in '{E5323777-F976-4f5b-9B55-B94699C46E44} VIDEO_CAMERA' '{65E8773D-8F56-11D0-A3B9-00A0C9223196} CAPTURE' '{6994AD05-93EF-11D0-A3CC-00A0C9223196} VIDEO'; do
     echo "-- interfaces KSCATEGORY_${c#* }"
-    pnputil.exe /enum-interfaces /class "${c%% *}" | tr -d '\r' | grep -v '^Microsoft PnP Utility' | sed '/^$/d'
+    MSYS2_ARG_CONV_EXCL='*' pnputil.exe /enum-interfaces /class "${c%% *}" | tr -d '\r' | grep -v '^Microsoft PnP Utility' | sed '/^$/d'
   done
   echo "-- Get-PnpDevice -Class Camera, Image"
   ps "Get-PnpDevice -Class Camera, Image -ErrorAction SilentlyContinue | Format-Table -AutoSize Status, Class, FriendlyName, InstanceId"
   echo "-- dshow"
   ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1 | grep -v 'dummy: Immediate exit'
   local cam
-  cam=$(ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1 | sed -n 's/.*"\(.*\)" (video).*/\1/p' | head -n1)
+  cam=$(ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1 | sed -n 's/.*"\(.*\)" (\(video\|none\)).*/\1/p' | head -n1)
   if [ -n "$cam" ]; then
     echo "-- dshow capture: $cam"
     ffmpeg -hide_banner -f dshow -list_options true -i video="$cam" 2>&1 | head -n 30
@@ -126,6 +126,23 @@ step "WIP: camera APIs, as the runner comes"
 camera_apis
 step "WIP: camera APIs, with Server-Media-Foundation and the Frame Server"
 ps "Install-WindowsFeature Server-Media-Foundation | Format-List; Set-Service FrameServer -StartupType Manual; Start-Service FrameServer; Get-Service FrameServer"
+camera_apis
+step "WIP: camera APIs, with camera consent for desktop apps"
+cat >"$WORK/consent.ps1" <<'PS'
+foreach ($r in 'HKLM:', 'HKCU:') {
+  $k = "$r\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam"
+  "before $r : " + (Get-ItemProperty $k -ErrorAction SilentlyContinue).Value + ' / NonPackaged ' + (Get-ItemProperty "$k\NonPackaged" -ErrorAction SilentlyContinue).Value
+  New-Item -Force "$k\NonPackaged" | Out-Null
+  Set-ItemProperty $k -Name Value -Value Allow
+  Set-ItemProperty "$k\NonPackaged" -Name Value -Value Allow
+}
+$p = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+New-Item -Force $p | Out-Null
+Set-ItemProperty $p -Name LetAppsAccessCamera -Type DWord -Value 1
+Restart-Service FrameServer -ErrorAction SilentlyContinue
+"user $(whoami), interactive $([Environment]::UserInteractive), session $((Get-Process -Id $PID).SessionId)"
+PS
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$WORK/consent.ps1")" | tr -d '\r'
 camera_apis
 ps "Get-WinEvent -LogName 'Microsoft-Windows-Kernel-PnP/Configuration' -MaxEvents 400 -ErrorAction SilentlyContinue | Where-Object { \$_.Message -match 'VID_30C9' -and \$_.LevelDisplayName -ne 'Information' } | Select-Object -First 10 | Format-List TimeCreated, Id, Message"
 
