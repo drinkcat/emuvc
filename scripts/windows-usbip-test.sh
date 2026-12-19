@@ -48,6 +48,11 @@ winusb = true
 
 [[device]]
 model = "luxvisions-30c9-0052"
+
+[[device]]
+model = "synthetic"
+product = "Synthetic usbvideo"
+synthetic = { product_id = 0x0002 }
 EOF
 # The server lives as long as this script: CI kills what a step leaves behind.
 EMUVC_LOG="${EMUVC_LOG:-info}" "$EMUVC" usbip -c "$WORK/usbip.toml" >"$WORK/usbip.log" 2>&1 &
@@ -55,7 +60,7 @@ server=$!
 trap '"$USBIP" detach --all >/dev/null 2>&1; kill $server 2>/dev/null' EXIT
 sleep 2
 "$USBIP" list -r 127.0.0.1 || { cat "$WORK/usbip.log"; exit 2; }
-for b in 1-1 1-2 1-3; do "$USBIP" attach -r 127.0.0.1 -b "$b" || fail=1; done
+for b in 1-1 1-2 1-3 1-4; do "$USBIP" attach -r 127.0.0.1 -b "$b" || fail=1; done
 "$USBIP" port
 
 # service INSTANCE_ID_PATTERN: the driver Windows runs for the present device(s) matching it.
@@ -88,7 +93,7 @@ ps "Get-PnpDevice -PresentOnly | Where-Object { \$_.InstanceId -match 'VID_(1209
 
 step "libuvc through the real libusb (WinUSB)"
 # The Luxvisions too: libuvc lists it, though usbvideo has it.
-check sh -c "'$TESTS/stream_test.exe' --list | grep -q 'devices: 3'"
+check sh -c "'$TESTS/stream_test.exe' --list | grep -q 'devices: 4'"
 "$TESTS/stream_test.exe" --list
 # As in the VM test: over USB/IP frames can arrive in bursts, and libuvc hands its callback the
 # newest completed frame only.
@@ -135,16 +140,24 @@ dshow() { # NAME OUT_FMT CHECK_FMT SIZE INPUT_OPTS...
 }
 dshow "Integrated Camera" yuyv422 yuyv 640x480 -pixel_format yuyv422
 dshow "Integrated Camera" yuyv422 yuyv 640x480 -vcodec mjpeg
-dshow "Integrated IR Camera" gray grey 640x480
+dshow "Integrated IR Camera" gray grey 640x360
+dshow "Synthetic usbvideo" yuyv422 yuyv 640x480 -pixel_format yuyv422
 
 step "WIP: Media Foundation"
-"$WORK/mfenum.exe" | grep -vE 'type ([2-9]|1[0-9]+):'
-for args in "0" "0 MJPG 640x480" "0 NV12 640x480" "1"; do
-  echo "-- mfenum $args"
+"$WORK/mfenum.exe" | grep -vE 'type ([3-9]|1[0-9]+):'
+while IFS='|' read -r dev type size; do
+  echo "-- mfenum $dev $type $size"
   # shellcheck disable=SC2086
-  timeout 60 "$WORK/mfenum.exe" $args; echo "  rc=$?"
+  timeout 60 "$WORK/mfenum.exe" "$dev" $type $size; echo "  rc=$?"
   new_log
-done
+done <<'LIST'
+Integrated Camera|YUY2|640x480
+Integrated Camera|MJPG|640x480
+Integrated Camera|NV12|640x480
+Synthetic usbvideo|YUY2|640x480
+Synthetic usbvideo|MJPG|640x480
+Integrated IR Camera||
+LIST
 ps "Get-WinEvent -LogName Application -MaxEvents 200 -ErrorAction SilentlyContinue | Where-Object { \$_.ProviderName -match 'FrameServer|Camera|Media|Application Error' } | Select-Object -First 8 | Format-List TimeCreated, ProviderName, Id, Message"
 ps "Get-WinEvent -ListLog *Camera*, *FrameServer*, *MediaFoundation* -ErrorAction SilentlyContinue | Where-Object RecordCount | ForEach-Object { '== ' + \$_.LogName; Get-WinEvent -LogName \$_.LogName -MaxEvents 15 | Format-Table -AutoSize -Wrap TimeCreated, Id, LevelDisplayName, Message }"
 

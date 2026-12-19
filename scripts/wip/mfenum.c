@@ -1,6 +1,6 @@
 /* WIP: list Media Foundation video capture sources; read samples from one.
  * usage: mfenum                       list devices and their native types
- *        mfenum DEV [FOURCC WxH]      read 10 samples from device DEV, in that native type
+ *        mfenum NAME [FOURCC WxH]     read 10 samples from the device named NAME, in that native type
  *                                     (default: the current type) */
 #define COBJMACROS
 #include <windows.h>
@@ -46,12 +46,14 @@ int main(int argc, char **argv) {
   UINT32 n = 0;
   hr = MFEnumDeviceSources(attr, &devs, &n);
   LOG("MFEnumDeviceSources 0x%08lx, %u device(s)\n", hr, n);
-  int only = argc > 1 ? atoi(argv[1]) : -1;
+  int only = argc > 1 ? -2 : -1;
+  WCHAR want_name[256] = L"";
+  if (argc > 1) MultiByteToWideChar(CP_UTF8, 0, argv[1], -1, want_name, 256);
   for (UINT32 i = 0; i < n; i++) {
     WCHAR *name = NULL;
     UINT32 len;
     IMFActivate_GetAllocatedString(devs[i], &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &name, &len);
-    if (only >= 0 && (int)i != only) continue;
+    if (only == -2 && (!name || wcscmp(name, want_name))) continue;
     LOG("[%u] %ls\n", i, name ? name : L"?");
     IMFMediaSource *src = NULL;
     hr = IMFActivate_ActivateObject(devs[i], &IID_IMFMediaSource, (void **)&src);
@@ -65,14 +67,14 @@ int main(int argc, char **argv) {
       char d[64];
       if (FAILED(IMFSourceReader_GetNativeMediaType(rd, MF_SOURCE_READER_FIRST_VIDEO_STREAM, t, &mt))) break;
       describe(mt, d, sizeof d);
-      if (only < 0) printf("  type %lu: %s\n", t, d);
+      if (only == -1) printf("  type %lu: %s\n", t, d);
       if (argc > 3 && !want && !strncmp(d, argv[2], 4) && !strncmp(d + 5, argv[3], strlen(argv[3])) &&
           d[5 + strlen(argv[3])] == ' ')
         want = mt;
       else
         IMFMediaType_Release(mt);
     }
-    if (only < 0) { IMFSourceReader_Release(rd); IMFMediaSource_Shutdown(src); continue; }
+    if (only == -1) { IMFSourceReader_Release(rd); IMFMediaSource_Shutdown(src); continue; }
     if (argc > 3 && !want) { LOG("no native type %s %s\n", argv[2], argv[3]); return 2; }
     if (want) {
       hr = IMFSourceReader_SetCurrentMediaType(rd, MF_SOURCE_READER_FIRST_VIDEO_STREAM, NULL, want);
@@ -102,5 +104,6 @@ int main(int argc, char **argv) {
     return got == 10 ? 0 : 1;
   }
   MFShutdown();
+  if (only == -2) { LOG("no device %s\n", argv[1]); return 2; }
   return 0;
 }
