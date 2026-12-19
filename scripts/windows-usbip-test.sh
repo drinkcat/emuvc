@@ -99,52 +99,54 @@ check "$TESTS/stream_test.exe" -d 046d:0843 -f yuyv -s 640x480 -r 30 -n 30 -t 20
 check "$TESTS/stream_test.exe" -d 046d:0843 --controls
 check "$TESTS/api_test.exe" -d 1209:0001 info controls
 
-# WIP: why do DirectShow and Media Foundation see no camera?
-camera_apis() {
-  ps "Get-Service FrameServer, FrameServerMonitor -ErrorAction SilentlyContinue | Format-Table -AutoSize Name, Status, StartType"
-  local c
-  for c in '{E5323777-F976-4f5b-9B55-B94699C46E44} VIDEO_CAMERA' '{65E8773D-8F56-11D0-A3B9-00A0C9223196} CAPTURE' '{6994AD05-93EF-11D0-A3CC-00A0C9223196} VIDEO'; do
-    echo "-- interfaces KSCATEGORY_${c#* }"
-    MSYS2_ARG_CONV_EXCL='*' pnputil.exe /enum-interfaces /class "${c%% *}" | tr -d '\r' | grep -v '^Microsoft PnP Utility' | sed '/^$/d'
-  done
-  echo "-- Get-PnpDevice -Class Camera, Image"
-  ps "Get-PnpDevice -Class Camera, Image -ErrorAction SilentlyContinue | Format-Table -AutoSize Status, Class, FriendlyName, InstanceId"
-  echo "-- dshow"
-  ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1 | grep -v 'dummy: Immediate exit'
-  local cam
-  cam=$(ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1 | sed -n 's/.*"\(.*\)" (\(video\|none\)).*/\1/p' | head -n1)
-  if [ -n "$cam" ]; then
-    echo "-- dshow capture: $cam"
-    ffmpeg -hide_banner -f dshow -list_options true -i video="$cam" 2>&1 | head -n 30
-    timeout 30 ffmpeg -hide_banner -f dshow -i video="$cam" -frames:v 10 -f null - 2>&1 | tail -n 8
-  fi
-  echo "-- Media Foundation"
-  timeout 60 "$WORK/mfenum.exe"
-}
-gcc -O1 -o "$WORK/mfenum.exe" "$ROOT/scripts/wip/mfenum.c" -lmfplat -lmf -lmfreadwrite -lmfuuid -lole32
-step "WIP: camera APIs, as the runner comes"
-camera_apis
-step "WIP: camera APIs, with Server-Media-Foundation and the Frame Server"
-ps "Install-WindowsFeature Server-Media-Foundation | Format-List; Set-Service FrameServer -StartupType Manual; Start-Service FrameServer; Get-Service FrameServer"
-camera_apis
-step "WIP: camera APIs, with camera consent for desktop apps"
+# WIP: DirectShow and Media Foundation, through usbvideo (Luxvisions).
+# Desktop apps' camera consent: Deny for the runner's user (HKCU), and both APIs then fail to open.
 cat >"$WORK/consent.ps1" <<'PS'
 foreach ($r in 'HKLM:', 'HKCU:') {
   $k = "$r\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam"
-  "before $r : " + (Get-ItemProperty $k -ErrorAction SilentlyContinue).Value + ' / NonPackaged ' + (Get-ItemProperty "$k\NonPackaged" -ErrorAction SilentlyContinue).Value
   New-Item -Force "$k\NonPackaged" | Out-Null
   Set-ItemProperty $k -Name Value -Value Allow
   Set-ItemProperty "$k\NonPackaged" -Name Value -Value Allow
 }
-$p = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
-New-Item -Force $p | Out-Null
-Set-ItemProperty $p -Name LetAppsAccessCamera -Type DWord -Value 1
-Restart-Service FrameServer -ErrorAction SilentlyContinue
-"user $(whoami), interactive $([Environment]::UserInteractive), session $((Get-Process -Id $PID).SessionId)"
 PS
 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$WORK/consent.ps1")" | tr -d '\r'
-camera_apis
-ps "Get-WinEvent -LogName 'Microsoft-Windows-Kernel-PnP/Configuration' -MaxEvents 400 -ErrorAction SilentlyContinue | Where-Object { \$_.Message -match 'VID_30C9' -and \$_.LevelDisplayName -ne 'Information' } | Select-Object -First 10 | Format-List TimeCreated, Id, Message"
+gcc -O1 -o "$WORK/mfenum.exe" "$ROOT/scripts/wip/mfenum.c" -lmfplat -lmf -lmfreadwrite -lmfuuid -lole32
+# new_log: the server log lines since the last call (Luxvisions, streaming only).
+log_at=0
+new_log() {
+  local n; n=$(wc -l <"$WORK/usbip.log")
+  tail -n +$((log_at + 1)) "$WORK/usbip.log" | head -n $((n - log_at)) | grep -iE 'lux|30c9|stream|alt|interface' | grep -vE 'SETUP\[(a1|21) ' | tail -n 15 | sed 's/^/    server: /'
+  log_at=$n
+}
+new_log >/dev/null
+
+step "WIP: DirectShow"
+ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1 | grep '"'
+ffmpeg -hide_banner -f dshow -list_options true -i video="Integrated Camera" 2>&1 | grep -E 'yuyv422.*640x480|mjpeg.*640x480' | sort -u
+ffmpeg -hide_banner -f dshow -list_options true -i video="Integrated IR Camera" 2>&1 | grep -E 'vcodec|pixel_format' | sort -u | head
+dshow() { # NAME OUT_FMT CHECK_FMT SIZE INPUT_OPTS...
+  local name=$1 fmt=$2 cf=$3 size=$4; shift 4
+  rm -f "$WORK/ds.raw"
+  timeout 60 ffmpeg -hide_banner -loglevel warning -f dshow -video_size "$size" "$@" -i video="$name" \
+    -frames:v 30 -f rawvideo -pix_fmt "$fmt" "$WORK/ds.raw"
+  echo "  ffmpeg rc=$? $(stat -c %s "$WORK/ds.raw" 2>/dev/null) bytes"
+  check "$EMUVC" check-frames -f "$cf" -s "$size" "$WORK/ds.raw"
+  new_log
+}
+dshow "Integrated Camera" yuyv422 yuyv 640x480 -pixel_format yuyv422
+dshow "Integrated Camera" yuyv422 yuyv 640x480 -vcodec mjpeg
+dshow "Integrated IR Camera" gray grey 640x480
+
+step "WIP: Media Foundation"
+"$WORK/mfenum.exe" | grep -vE 'type ([2-9]|1[0-9]+):'
+for args in "0" "0 MJPG 640x480" "0 NV12 640x480" "1"; do
+  echo "-- mfenum $args"
+  # shellcheck disable=SC2086
+  timeout 60 "$WORK/mfenum.exe" $args; echo "  rc=$?"
+  new_log
+done
+ps "Get-WinEvent -LogName Application -MaxEvents 200 -ErrorAction SilentlyContinue | Where-Object { \$_.ProviderName -match 'FrameServer|Camera|Media|Application Error' } | Select-Object -First 8 | Format-List TimeCreated, ProviderName, Id, Message"
+ps "Get-WinEvent -ListLog *Camera*, *FrameServer*, *MediaFoundation* -ErrorAction SilentlyContinue | Where-Object RecordCount | ForEach-Object { '== ' + \$_.LogName; Get-WinEvent -LogName \$_.LogName -MaxEvents 15 | Format-Table -AutoSize -Wrap TimeCreated, Id, LevelDisplayName, Message }"
 
 step "server log"
 grep -vE 'emuvc_uvc::function|SETUP\[(a1|21) ' "$WORK/usbip.log" | tail -n 40
