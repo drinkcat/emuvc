@@ -305,13 +305,11 @@ BUG="8-byte input terminal (composite connector): uvc_parse_vc_input_terminal ch
 BUG="bcdUVC 0x0101: uvc_open fails with UVC_ERROR_NOT_SUPPORTED" \
   CHECK_RE='open=0 ' TEST_BIN=api_test run_case api-desc-bcduvc-0101 bug EMUVC_CONFIG="$CFG/desc-bcduvc-0101.toml" $V -- open
 # The class-specific VS descriptors after the bulk endpoint (Ecamm Pico iMage): libusb hands them over as
-# the endpoint's extra bytes, where uvcvideo looks too. libuvc must stream.
-BUG="class-specific VS descriptors after the endpoint (Ecamm Pico iMage; libuvc PR #371): libuvc reads only the interface's extra bytes and finds no format" \
-  CHECK_RE='^RESULT mode=poll ' TEST_BIN=api_test run_case api-desc-cs-after-endpoint bug EMUVC_CONFIG="$CFG/desc-cs-after-endpoint.toml" $V -- poll
-# The same layout on a real camera, from its lsusb -v dump (libuvc PR #371): the uvlook mini (13d3:784b,
+# the endpoint's extra bytes, where uvcvideo looks too, and libuvc since libuvc#371. libuvc must stream.
+CHECK_RE='^RESULT mode=poll ' TEST_BIN=api_test run_case api-desc-cs-after-endpoint pass EMUVC_CONFIG="$CFG/desc-cs-after-endpoint.toml" $V -- poll
+# The same layout on a real camera, from its lsusb -v dump (libuvc#371): the uvlook mini (13d3:784b,
 # UVC 1.0, bulk), whose MJPEG and YUYV formats libuvc must find and stream.
-BUG="libuvc PR #371: the uvlook mini's VS descriptors follow its bulk endpoint, libuvc finds no format" \
-  CHECK_RE='^RESULT mode=poll ' TEST_BIN=api_test run_case api-uvlook-mini bug \
+CHECK_RE='^RESULT mode=poll ' TEST_BIN=api_test run_case api-uvlook-mini pass \
   EMUVC_DEVICE="lsusb:$ROOT/tests/fixtures/lsusb/issues/371-13d3_784b.txt" $V -- -d 13d3:784b info poll
 # Probe replies uvcvideo copes with (uvc_fixup_video_ctrl, uvc_v4l2_try_format): libuvc must stream.
 BUG="probe reply with dwMaxPayloadTransferSize 0xffff0400: no alternate setting fits, libuvc can't stream" \
@@ -445,12 +443,11 @@ CHECK_RE='^RESULT mode=poll ' TEST_BIN=api_test run_case api-disconnect-on-close
 CHECK_RE='disconnected itself' run_case unplug-while-streaming robust EMUVC_LOG=emuvc_usb::host=warn EMUVC_CONFIG="$CFG/unplug.toml" -- \
   -d 1209:0002 -f yuyv -s 640x480 -r 30 -n 300 -t 5
 # Open, stream, stop and close, 20 rounds in one context. libuvc stops its event thread when the last
-# device closes, and never resets kill_handler_thread: after a reopen the new event thread exits at once,
-# the streams get no data and uvc_stop_streaming() waits forever. The hang is the bug (BUG_CRASH).
-BUG="libuvc#227, #261: uvc_close() of the last device sets kill_handler_thread and nothing resets it, so after a reopen no events are handled: streams get no data, uvc_stop_streaming() hangs (libuvc PR #370)" BUG_CRASH=1 \
-  CHECK_RE='^RESULT mode=soak ' TEST_BIN=api_test run_case api-soak bug EMUVC_CONFIG="$CFG/synthetic-default.toml" $V -- soak
+# device closes: after a reopen, a new one must handle the events. Before libuvc#370, kill_handler_thread
+# stayed set, the streams got no data and uvc_stop_streaming() hung (libuvc#227, #261).
+CHECK_RE='^RESULT mode=soak ' TEST_BIN=api_test run_case api-soak pass EMUVC_CONFIG="$CFG/synthetic-default.toml" $V -- soak
 # Two cameras on one context: closing the first must not stop the event thread while the second streams
-# (the other half of libuvc PR #370's test).
+# (the other half of libuvc#370's test).
 CHECK_RE='^RESULT mode=pair ' TEST_BIN=api_test run_case api-pair pass EMUVC_CONFIG="$CFG/pair.toml" $V -- pair
 
 # Known libuvc bugs (bug): the expected behaviour, XFAIL until libuvc is fixed.
