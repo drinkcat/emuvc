@@ -31,8 +31,21 @@ directory of its own and set `DYLD_LIBRARY_PATH` to it.
 - `api_test`'s optional libuvc functions are weak references: on macOS the linker is told they
   may be missing (`-Wl,-U,_name`).
 
-## macOS's own drivers
+## USB/IP: macOS's own drivers and the real libusb (experimental)
 
-There is no USB/IP client on macOS. A program can only be a USB host controller with
-`IOUSBHostControllerInterface`, and that needs an entitlement Apple grants on request
-(`com.apple.developer.usb.host-controller-interface`), or SIP turned off: not on CI runners.
+macOS has no USB/IP client of its own. [usbip-macos](https://github.com/karstx/usbip-macos) is
+one: it runs a USB host controller in a process with `IOUSBHostControllerInterface`, which needs
+an entitlement Apple grants (`com.apple.developer.usb.host-controller-interface`). Its signed
+release carries it, so it runs on a stock Mac as root, SIP on.
+
+`scripts/macos-usbip-test.sh` serves two cameras with `emuvc usbip`, attaches them with
+usbip-macos and checks that macOS enumerates them, then runs libuvc through Homebrew's libusb,
+without root and as root. The `macos-usbip` CI job runs it with a pinned, checksummed release;
+it may fail without failing the workflow while we learn what works on a runner.
+
+- usbip-macos has no isochronous transfers (a limit of `IOUSBHostControllerInterface`, says its
+  README): only the bulk synthetic camera streams; the isochronous Luxvisions is for enumeration
+  and controls.
+- macOS's camera driver holds UVC interfaces. libusb detaches it only for root (or the
+  `com.apple.vm.device-access` entitlement), and libuvc's `uvc_open` gives up when the detach
+  fails.
