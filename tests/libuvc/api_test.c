@@ -31,19 +31,43 @@ static int n_ok, n_soft, n_fail;
 static int opt_vid, opt_pid, opt_index, opt_ms = 1000, opt_lenient, opt_leave_open;
 static int opt_short; /* -s: every control reply is short, so every typed control must fail */
 /* Newer than some libuvc refs the suite can test (LIBUVC_REF): called only when present. */
+typedef uvc_error_t (*power_mode_bitmap_fn)(uvc_device_handle_t *, uint8_t *, enum uvc_req_code);
+static power_mode_bitmap_fn get_power_mode_bitmap;
 #ifdef _WIN32
 /* No weak imports from a DLL: look it up in libuvc.dll. */
 #include <windows.h>
-typedef uvc_error_t (*power_mode_bitmap_fn)(uvc_device_handle_t *, uint8_t *, enum uvc_req_code);
-static power_mode_bitmap_fn uvc_get_power_mode_bitmap;
 static void find_optional_api(void) {
   HMODULE m = GetModuleHandleA("libuvc.dll");
-  if (m) uvc_get_power_mode_bitmap = (power_mode_bitmap_fn)(void (*)(void))GetProcAddress(m, "uvc_get_power_mode_bitmap");
+  if (m) get_power_mode_bitmap = (power_mode_bitmap_fn)(void (*)(void))GetProcAddress(m, "uvc_get_power_mode_bitmap");
 }
+
+/* No open_memstream: a temporary file, read back into the buffer when closed. One at a time. */
+static FILE *ms_fp;
+static char **ms_buf;
+static size_t *ms_len;
+static FILE *ms_open(char **buf, size_t *len) {
+  *buf = NULL; *len = 0;
+  ms_fp = tmpfile(); ms_buf = buf; ms_len = len;
+  return ms_fp;
+}
+static int ms_close(FILE *fp) {
+  if (fp && fp == ms_fp) {
+    fflush(fp);
+    long n = ftell(fp);
+    if (n < 0) n = 0;
+    rewind(fp);
+    *ms_buf = calloc(1, (size_t)n + 1);
+    *ms_len = *ms_buf ? fread(*ms_buf, 1, (size_t)n, fp) : 0;
+    ms_fp = NULL;
+  }
+  return fclose(fp);
+}
+#define open_memstream ms_open
+#define fclose ms_close
 #else
 extern uvc_error_t uvc_get_power_mode_bitmap(uvc_device_handle_t *devh, uint8_t *bitmap,
                                              enum uvc_req_code req_code) __attribute__((weak));
-static void find_optional_api(void) {}
+static void find_optional_api(void) { get_power_mode_bitmap = uvc_get_power_mode_bitmap; }
 #endif
 static int must_fail; /* absent mode: the typed controls of a unit the device lacks must fail */
 static const char *cur_mode = "";
@@ -684,7 +708,7 @@ static void mode_controls(void) {
 
   /* power mode (VC interface, no unit) */
   { enum uvc_device_power_mode pm = 0; GETALL(uvc_get_power_mode(devh, &pm, RC));
-    if (uvc_get_power_mode_bitmap) { uint8_t bm = 0; GETALL(uvc_get_power_mode_bitmap(devh, &bm, RC)); }
+    if (get_power_mode_bitmap) { uint8_t bm = 0; GETALL(get_power_mode_bitmap(devh, &bm, RC)); }
     if (uvc_get_power_mode(devh, &pm, UVC_GET_CUR) == UVC_SUCCESS) soft(uvc_set_power_mode(devh, pm));
     else soft(uvc_set_power_mode(devh, UVC_VC_VIDEO_POWER_MODE_FULL)); }
 

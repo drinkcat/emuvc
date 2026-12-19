@@ -85,6 +85,7 @@ jobs:
         run: |
           $usbip = (Get-ChildItem 'C:\Program Files\USBip' -Recurse -Filter usbip.exe | Select-Object -First 1).FullName
           "usbip: $usbip"
+          $env:EMUVC_LOG = 'debug'
           Start-Process target\debug\emuvc.exe -ArgumentList 'usbip' -RedirectStandardOutput server.log -RedirectStandardError server.err
           Start-Sleep 3
           Get-Content server.log, server.err
@@ -96,14 +97,12 @@ jobs:
           Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match 'VID_30C9' } | Format-Table -AutoSize Status, Class, FriendlyName, InstanceId
           Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match 'VID_30C9' } | ForEach-Object {
             $_.InstanceId
-            Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName DEVPKEY_Device_DriverInfPath, DEVPKEY_Device_Service, DEVPKEY_Device_ProblemCode -ErrorAction SilentlyContinue | Format-Table -AutoSize KeyName, Data
+            Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName DEVPKEY_Device_DriverInfPath, DEVPKEY_Device_Service, DEVPKEY_Device_ProblemCode, DEVPKEY_Device_ProblemStatus -ErrorAction SilentlyContinue | Format-Table -AutoSize KeyName, Data
           }
-          Get-Content server.log, server.err -Tail 40
+          Get-Content server.log, server.err
+          Get-WinEvent -LogName 'Microsoft-Windows-Kernel-PnP/Configuration' -MaxEvents 30 -ErrorAction SilentlyContinue | Format-List TimeCreated, Id, Message
       - name: DirectShow / Media Foundation view
         shell: pwsh
         continue-on-error: true
         run: |
-          Get-Command ffmpeg -ErrorAction SilentlyContinue
-          ffmpeg -hide_banner -list_devices true -f dshow -i dummy
-          ffmpeg -hide_banner -f dshow -list_options true -i video="Integrated Camera"
-          Get-Content server.log, server.err -Tail 40
+          Get-PnpDevice -Class Camera, Image -ErrorAction SilentlyContinue | Format-Table -AutoSize Status, FriendlyName, InstanceId
