@@ -120,6 +120,27 @@ fn issue_dumps_parse_and_build() {
     );
 }
 
+/// The uvlook mini (libuvc PR #371): its class-specific VideoStreaming descriptors follow the bulk
+/// endpoint, and lsusb prints them as raw `INTERFACE CLASS:` lines. They must stay there.
+#[test]
+fn cs_interface_descriptors_after_endpoint() {
+    let p = fixtures().join("lsusb/issues/371-13d3_784b.txt");
+    check_camera(p.clone());
+    let cfg = parse_file(&p).unwrap()[0].descriptors.configs[0].clone();
+    // wTotalLength is as printed (449): the device has 5 bytes more than lsusb printed.
+    assert_eq!(u16::from_le_bytes([cfg[2], cfg[3]]), 0x01c1);
+    let ep = cfg
+        .windows(3)
+        .position(|w| w == [7, 5, 0x81])
+        .expect("bulk endpoint 0x81");
+    // The VS input header (2 formats, endpoint 0x81) right after it, then every VS descriptor: they add
+    // up to the header's wTotalLength (286), the color matching descriptor last.
+    let vs = &cfg[ep + 7..];
+    assert_eq!(&vs[..7], &[0x0f, 0x24, 0x01, 0x02, 0x1e, 0x01, 0x81]);
+    assert_eq!(vs.len(), 0x011e);
+    assert_eq!(&vs[vs.len() - 6..], &[0x06, 0x24, 0x0d, 0x01, 0x01, 0x04]);
+}
+
 #[test]
 fn multiple_devices() {
     let a = std::fs::read_to_string(fixtures().join("lsusb/30c9_0052-emulated.txt")).unwrap();

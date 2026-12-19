@@ -306,8 +306,13 @@ BUG="bcdUVC 0x0101: uvc_open fails with UVC_ERROR_NOT_SUPPORTED" \
   CHECK_RE='open=0 ' TEST_BIN=api_test run_case api-desc-bcduvc-0101 bug EMUVC_CONFIG="$CFG/desc-bcduvc-0101.toml" $V -- open
 # The class-specific VS descriptors after the bulk endpoint (Ecamm Pico iMage): libusb hands them over as
 # the endpoint's extra bytes, where uvcvideo looks too. libuvc must stream.
-BUG="class-specific VS descriptors after the endpoint (Ecamm Pico iMage): libuvc reads only the interface's extra bytes and finds no format" \
+BUG="class-specific VS descriptors after the endpoint (Ecamm Pico iMage; libuvc PR #371): libuvc reads only the interface's extra bytes and finds no format" \
   CHECK_RE='^RESULT mode=poll ' TEST_BIN=api_test run_case api-desc-cs-after-endpoint bug EMUVC_CONFIG="$CFG/desc-cs-after-endpoint.toml" $V -- poll
+# The same layout on a real camera, from its lsusb -v dump (libuvc PR #371): the uvlook mini (13d3:784b,
+# UVC 1.0, bulk), whose MJPEG and YUYV formats libuvc must find and stream.
+BUG="libuvc PR #371: the uvlook mini's VS descriptors follow its bulk endpoint, libuvc finds no format" \
+  CHECK_RE='^RESULT mode=poll ' TEST_BIN=api_test run_case api-uvlook-mini bug \
+  EMUVC_DEVICE="lsusb:$ROOT/tests/fixtures/lsusb/issues/371-13d3_784b.txt" $V -- -d 13d3:784b info poll
 # Probe replies uvcvideo copes with (uvc_fixup_video_ctrl, uvc_v4l2_try_format): libuvc must stream.
 BUG="probe reply with dwMaxPayloadTransferSize 0xffff0400: no alternate setting fits, libuvc can't stream" \
   CHECK_RE='^RESULT mode=poll ' TEST_BIN=api_test run_case api-max-payload-huge bug EMUVC_CONFIG="$CFG/max-payload-huge.toml" -- poll

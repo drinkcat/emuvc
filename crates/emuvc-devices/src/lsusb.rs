@@ -11,7 +11,9 @@
 //!   buggy descriptors stay buggy. A field lsusb didn't print (e.g. because
 //!   `bLength` is too short: "Warning: Descriptor too short") is absent from
 //!   the bytes: each descriptor is truncated or zero padded to its `bLength`.
-//! - `** UNRECOGNIZED: xx xx ...` lines are copied verbatim.
+//! - `** UNRECOGNIZED: xx xx ...` lines are copied verbatim, and so are
+//!   `INTERFACE CLASS: xx xx ...` ones: class-specific interface descriptors
+//!   after an endpoint, which lsusb doesn't decode (libuvc PR #371's camera).
 //! - Old lsusb printed a still image frame's bNumImageSizePatterns again where
 //!   bNumCompressionPatterns belongs, then as many `bCompression` values as the
 //!   real count: when `bLength` holds exactly those values, their number is the
@@ -214,7 +216,12 @@ fn tokenize(text: &str) -> Vec<RawDevice> {
         let Some(dev) = devices.last_mut() else {
             continue;
         };
-        if let Some(rest) = t.strip_prefix("** UNRECOGNIZED:") {
+        // Raw descriptors: unknown ones, and class-specific interface descriptors after an
+        // endpoint (lsusb only decodes those before it).
+        if let Some(rest) = t
+            .strip_prefix("** UNRECOGNIZED:")
+            .or_else(|| t.strip_prefix("INTERFACE CLASS:"))
+        {
             dev.blocks.push(Block {
                 header: "** UNRECOGNIZED".into(),
                 line: n + 1,
