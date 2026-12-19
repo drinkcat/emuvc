@@ -93,7 +93,7 @@ cc -g -O1 -Wall -Wextra ${LIBUVC_TEST_CFLAGS:-} -o "$OUT/api_test" "$ROOT/tests/
 PASS=0; FAIL=0; XFAIL=0
 FAILED=() # "name rc" of failed cases
 BUGS=(); FIXED=() # "name|reference" of known libuvc bugs: still failing / passing now
-TMP="$(mktemp)"; trap 'rm -f "$TMP"' EXIT
+CASE_OUT="$(mktemp)"; trap 'rm -f "$CASE_OUT"' EXIT
 
 # run_case NAME EXPECT [VAR=val ...] -- stream_test args...
 #   EXPECT: pass   must exit 0 (EXPECT_RC=N: exit N, an expected, checked failure) and print a line
@@ -114,11 +114,11 @@ run_case() {
   # Emulator-side frame stats ("stop streaming ... frames_dropped") help tell
   # device drops from host drops when a case fails.
   # timeout stays outside LD_PRELOAD: only the test process gets the shim (and libasan).
-  timeout 60 env LD_PRELOAD="${LIBUVC_PRELOAD:+$LIBUVC_PRELOAD:}$SHIM" EMUVC_LOG="${EMUVC_LOG:-emuvc_uvc::stream=info}" "${envs[@]}" "$OUT/${TEST_BIN:-stream_test}" "$@" >"$TMP" 2>&1 || rc=$?
+  timeout -k 10 60 env LD_PRELOAD="${LIBUVC_PRELOAD:+$LIBUVC_PRELOAD:}$SHIM" EMUVC_LOG="${EMUVC_LOG:-emuvc_uvc::stream=info}" "${envs[@]}" "$OUT/${TEST_BIN:-stream_test}" "$@" >"$CASE_OUT" 2>&1 || rc=$?
   local secs=$((SECONDS - t0)) rc_ok=0 re_ok=1 clean=0 verdict=FAIL
   [ $rc -eq "${EXPECT_RC:-0}" ] && rc_ok=1
-  if [ -n "${CHECK_RE:-}" ] && ! grep -Eq "$CHECK_RE" "$TMP"; then re_ok=0; echo "(missing output /$CHECK_RE/)" >>"$TMP"; fi
-  if [ -n "${CHECK_NOT_RE:-}" ] && grep -Eq "$CHECK_NOT_RE" "$TMP"; then re_ok=0; echo "(unexpected output /$CHECK_NOT_RE/)" >>"$TMP"; fi
+  if [ -n "${CHECK_RE:-}" ] && ! grep -Eq "$CHECK_RE" "$CASE_OUT"; then re_ok=0; echo "(missing output /$CHECK_RE/)" >>"$CASE_OUT"; fi
+  if [ -n "${CHECK_NOT_RE:-}" ] && grep -Eq "$CHECK_NOT_RE" "$CASE_OUT"; then re_ok=0; echo "(unexpected output /$CHECK_NOT_RE/)" >>"$CASE_OUT"; fi
   case $rc in 0|1) clean=1 ;; esac
   case $expect in
     pass) [ $rc_ok$re_ok = 11 ] && verdict=PASS ;;
@@ -128,7 +128,7 @@ run_case() {
       elif [ $clean = 1 ] || [ -n "${BUG_CRASH:-}" ]; then verdict=XFAIL; fi ;;
     *) echo "run_case $name: bad EXPECT $expect" >&2; exit 2 ;;
   esac
-  local summary; summary=$({ grep -E '^RESULT|^devices:' "$TMP" || true; } | tr '\n' ' ')
+  local summary; summary=$({ grep -E '^RESULT|^devices:' "$CASE_OUT" || true; } | tr '\n' ' ')
   case $verdict in
     PASS) PASS=$((PASS + 1)); echo "PASS $name (${secs}s) $summary" ;;
     XPASS) PASS=$((PASS + 1)); FIXED+=("$name|$BUG"); echo "XPASS $name (${secs}s) [fixed? $BUG] $summary" ;;
@@ -143,9 +143,9 @@ run_case() {
       FAIL) echo "::error title=FAIL in $suite::$name: exit status $rc" ;;
     esac
   fi
-  if [ $VERBOSE = 1 ]; then sed 's/^/    | /' "$TMP"
-  elif [ $verdict = FAIL ]; then tail -15 "$TMP" | sed 's/^/    | /'
-  elif [ $verdict = XFAIL ]; then { grep -E '^ *FAIL|^uvc_' "$TMP" || true; } | head -3 | sed 's/^/    | /'; fi
+  if [ $VERBOSE = 1 ]; then sed 's/^/    | /' "$CASE_OUT"
+  elif [ $verdict = FAIL ]; then tail -15 "$CASE_OUT" | sed 's/^/    | /'
+  elif [ $verdict = XFAIL ]; then { grep -E '^ *FAIL|^uvc_' "$CASE_OUT" || true; } | head -3 | sed 's/^/    | /'; fi
   CHECK_RE=""; CHECK_NOT_RE=""; EXPECT_RC=""; BUG=""; BUG_CRASH=""; return 0
 }
 CHECK_RE=""; CHECK_NOT_RE=""; EXPECT_RC=""; BUG=""; BUG_CRASH=""
