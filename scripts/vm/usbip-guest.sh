@@ -217,6 +217,12 @@ unserve
 # Bulk streaming through uvcvideo, whose URBs (16 KiB) are smaller than the payloads (32 KiB).
 yuyv synthetic-bulk-hs Synthetic 1209:0001
 yuyv desc-cs-after-endpoint Synthetic       # VS descriptors after the bulk endpoint (Ecamm Pico iMage)
+# The same on a real camera, from its lsusb -v dump (libuvc PR #371; libuvc: api-uvlook-mini).
+step "camera: uvlook mini"
+serve "lsusb:$ROOT/tests/fixtures/lsusb/issues/371-13d3_784b.txt" uvlook
+yuyv_checks uvlook-mini
+dmesg | grep -i "uvcvideo" | tail -n 2
+unserve
 # A bulk camera that stops only on CLEAR_FEATURE(ENDPOINT_HALT) (libuvc#257): uvcvideo stops bulk streams
 # that way, so a second capture works.
 step "uvcvideo: bulk-stop-clear-halt"

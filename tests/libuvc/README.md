@@ -50,7 +50,9 @@ Runs libuvc (built out of tree, never modified) against the emuvc libusb shim
   reject each with `UVC_ERROR_INVALID_DEVICE`. Other `desc-*.toml` must work (an unknown format GUID,
   compression patterns, a vendor descriptor among the VC ones, bcdUVC 0x010a), or are known bugs
   (`desc-composite-input`, `desc-bcduvc-0101`: valid descriptors libuvc rejects;
-  `desc-cs-after-endpoint`: VS descriptors after the bulk endpoint, which uvcvideo finds).
+  `desc-cs-after-endpoint`: VS descriptors after the bulk endpoint, which uvcvideo finds; libuvc PR #371).
+  `api-uvlook-mini` streams the camera of libuvc PR #371 with that layout, from its `lsusb -v` dump
+  (`tests/fixtures/lsusb/issues`): a known bug until libuvc reads the endpoint's extra bytes too.
   `usbfs-*.toml` lower usbfs's memory limit in the shim (`usbfs_memory_mb`, 16 MiB by default as on
   Linux), or refuse large URBs as some Android kernels do (`usbfs_max_urb_bytes`): a submit past either
   fails with ENOMEM, as an I/O error for isochronous transfers (libusb's "submiturb failed, errno=12").
