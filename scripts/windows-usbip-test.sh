@@ -15,7 +15,14 @@ WORK="$ROOT/target/windows-usbip"
 fail=0
 step() { echo; echo "== $*"; }
 check() {
-  if "$@"; then echo "PASS: $*"; else echo "FAIL (rc=$?): $*"; fail=1; fi
+  local rc=0
+  "$@" || rc=$?
+  if [ $rc = 0 ]; then echo "PASS: $*"; return; fi
+  echo "FAIL (rc=$rc): $*"; fail=1
+  # A crash: run it again under gdb for a backtrace (MSYS2's gdb, when installed).
+  if [ $rc -ge 128 ] && command -v gdb >/dev/null; then
+    gdb -q -batch -ex run -ex bt -ex 'thread apply all bt' --args "$@" 2>&1 | tail -n 80
+  fi
 }
 ps() { powershell.exe -NoProfile -NonInteractive -Command "$@" | tr -d '\r'; }
 
@@ -80,7 +87,8 @@ ps "Get-PnpDevice -PresentOnly | Where-Object { \$_.InstanceId -match 'VID_(1209
   Sort-Object InstanceId | Format-Table -AutoSize Status, Class, FriendlyName, InstanceId"
 
 step "libuvc through the real libusb (WinUSB)"
-check sh -c "'$TESTS/stream_test.exe' --list | grep -q 'devices: 2'"
+# The Luxvisions too: libuvc lists it, though usbvideo has it.
+check sh -c "'$TESTS/stream_test.exe' --list | grep -q 'devices: 3'"
 "$TESTS/stream_test.exe" --list
 # As in the VM test: over USB/IP frames can arrive in bursts, and libuvc hands its callback the
 # newest completed frame only.

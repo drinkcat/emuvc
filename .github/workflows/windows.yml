@@ -48,6 +48,10 @@ jobs:
         env:
           CMAKE_GENERATOR: Ninja
         run: LIBUVC_TEST_NAME=windows LIBUVC_TEST_MARKDOWN="$(cygpath -u "$RUNNER_TEMP")/report.md" scripts/libuvc-test.sh
+      - name: api-info, verbose
+        if: ${{ !cancelled() }}
+        shell: msys2 {0}
+        run: scripts/libuvc-test.sh -k '^api-info$' -v || true
       - name: libuvc build log
         if: failure()
         shell: msys2 {0}
@@ -77,6 +81,7 @@ jobs:
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-libjpeg-turbo
             mingw-w64-ucrt-x86_64-libusb
+            mingw-w64-ucrt-x86_64-gdb
       - name: Build libuvc and the test programs
         shell: msys2 {0}
         env:
