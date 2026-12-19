@@ -119,7 +119,23 @@ jobs:
             $p = Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName DEVPKEY_Device_Service, DEVPKEY_Device_ProblemCode -ErrorAction SilentlyContinue
             "{0,-6} {1,-10} {2,-10} {3,-4} {4}" -f $_.Status, $_.Class, $p[0].Data, $p[1].Data, $_.InstanceId
           }
-          Get-Content server.err | Select-String 'SETUP\[(80 06 wValue=0f|c0 )' | Select-Object -First 20
+          function Show-Interfaces {
+            # GUID_DEVINTERFACE_USB_DEVICE, the WinUSB function of the synthetic camera, KSCATEGORY_VIDEO_CAMERA
+            foreach ($c in '{a5dcbf10-6530-11d2-901f-00c04fb951ed}', '{8f1c1e4a-6f3b-4d5e-9b1a-7c3e5d0a0000}', '{e5323777-f976-4f5b-9b55-b94699c46e44}') {
+              "== $c"
+              pnputil /enum-interfaces /class $c | Select-String 'Device Instance|Status'
+            }
+          }
+          Show-Interfaces
+          "== pending reboot markers"
+          Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue | Format-List
+          Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'
+          Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceClasses\{a5dcbf10-6530-11d2-901f-00c04fb951ed}' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty PSChildName
+          "== restart the synthetic camera"
+          pnputil /restart-device 'USB\VID_1209&PID_0001\SYN0001'
+          Start-Sleep 10
+          Show-Interfaces
+          Get-WinEvent -LogName 'Microsoft-Windows-Kernel-PnP/Configuration' -MaxEvents 40 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match '1209|046D|30C9' } | Format-List TimeCreated, Id, Message
       - name: libuvc with the real libusb (WinUSB)
         shell: msys2 {0}
         continue-on-error: true
