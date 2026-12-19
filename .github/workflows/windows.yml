@@ -126,6 +126,7 @@ jobs:
           name: crash-dumps
           path: |
             ${{ runner.temp }}/dumps
+            target/windows-usbip/usbip.log
             target/libuvc-build/tests/*.exe
             target/libuvc-build/tests/*.dll
           if-no-files-found: ignore
