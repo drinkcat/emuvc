@@ -1,6 +1,7 @@
 /* WIP: list Media Foundation video capture sources; read samples from one.
  * usage: mfenum                       list devices and their native types
- *        mfenum NAME [FOURCC WxH]     read 10 samples from the device named NAME, in that native type
+ *        mfenum NAME [FOURCC WxH]     read 10 samples from the device named NAME (or whose
+ *                                     lowercase symbolic link contains NAME), in that native type
  *                                     (default: the current type) */
 #define COBJMACROS
 #include <windows.h>
@@ -53,8 +54,11 @@ int main(int argc, char **argv) {
     WCHAR *name = NULL;
     UINT32 len;
     IMFActivate_GetAllocatedString(devs[i], &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &name, &len);
-    if (only == -2 && (!name || wcscmp(name, want_name))) continue;
-    LOG("[%u] %ls\n", i, name ? name : L"?");
+    WCHAR *link = NULL;
+    IMFActivate_GetAllocatedString(devs[i], &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, &link, &len);
+    if (link) CharLowerW(link);
+    if (only == -2 && !(name && !wcscmp(name, want_name)) && !(link && wcsstr(link, want_name))) continue;
+    LOG("[%u] %ls %ls\n", i, name ? name : L"?", link ? link : L"?");
     IMFMediaSource *src = NULL;
     hr = IMFActivate_ActivateObject(devs[i], &IID_IMFMediaSource, (void **)&src);
     if (FAILED(hr)) { LOG("activate 0x%08lx\n", hr); continue; }

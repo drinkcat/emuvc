@@ -54,13 +54,15 @@ model = "synthetic"
 product = "Synthetic usbvideo"
 synthetic = { product_id = 0x0002 }
 EOF
+# WIP: the Luxvisions descriptors as a generic device, without BOS (bcdUSB 2.00), PID 0x0053.
+printf '\n[[device]]\nmodel = "generic"\ndescriptors = "%s"\n' "$(cygpath -m "$ROOT/scripts/wip/30c9_0053-nobos.descriptors.bin")" >>"$WORK/usbip.toml"
 # The server lives as long as this script: CI kills what a step leaves behind.
 EMUVC_LOG="${EMUVC_LOG:-info}" "$EMUVC" usbip -c "$WORK/usbip.toml" >"$WORK/usbip.log" 2>&1 &
 server=$!
 trap '"$USBIP" detach --all >/dev/null 2>&1; kill $server 2>/dev/null' EXIT
 sleep 2
 "$USBIP" list -r 127.0.0.1 || { cat "$WORK/usbip.log"; exit 2; }
-for b in 1-1 1-2 1-3 1-4; do "$USBIP" attach -r 127.0.0.1 -b "$b" || fail=1; done
+for b in 1-1 1-2 1-3 1-4 1-5; do "$USBIP" attach -r 127.0.0.1 -b "$b" || fail=1; done
 "$USBIP" port
 
 # service INSTANCE_ID_PATTERN: the driver Windows runs for the present device(s) matching it.
@@ -88,12 +90,13 @@ check wait_service 'VID_046D&PID_0843&MI_00' WINUSB
 check wait_service 'VID_30C9&PID_0052\\' usbccgp
 check wait_service 'VID_30C9&PID_0052&MI_00' usbvideo
 check wait_service 'VID_30C9&PID_0052&MI_02' usbvideo
+check wait_service 'VID_30C9&PID_0053&MI_00' usbvideo
 ps "Get-PnpDevice -PresentOnly | Where-Object { \$_.InstanceId -match 'VID_(1209|046D|30C9)' } |
   Sort-Object InstanceId | Format-Table -AutoSize Status, Class, FriendlyName, InstanceId"
 
 step "libuvc through the real libusb (WinUSB)"
 # The Luxvisions too: libuvc lists it, though usbvideo has it.
-check sh -c "'$TESTS/stream_test.exe' --list | grep -q 'devices: 4'"
+check sh -c "'$TESTS/stream_test.exe' --list | grep -q 'devices: 5'"
 "$TESTS/stream_test.exe" --list
 # As in the VM test: over USB/IP frames can arrive in bursts, and libuvc hands its callback the
 # newest completed frame only.
@@ -151,12 +154,11 @@ while IFS='|' read -r dev type size; do
   timeout 60 "$WORK/mfenum.exe" "$dev" $type $size; echo "  rc=$?"
   new_log
 done <<'LIST'
-Integrated Camera|YUY2|640x480
-Integrated Camera|MJPG|640x480
-Integrated Camera|NV12|640x480
-Synthetic usbvideo|YUY2|640x480
-Synthetic usbvideo|MJPG|640x480
-Integrated IR Camera||
+pid_0052&mi_00|YUY2|640x480
+pid_0053&mi_00|YUY2|640x480
+pid_0053&mi_00|MJPG|640x480
+pid_0053&mi_02||
+pid_0002|YUY2|640x480
 LIST
 ps "Get-WinEvent -LogName Application -MaxEvents 200 -ErrorAction SilentlyContinue | Where-Object { \$_.ProviderName -match 'FrameServer|Camera|Media|Application Error' } | Select-Object -First 8 | Format-List TimeCreated, ProviderName, Id, Message"
 ps "Get-WinEvent -ListLog *Camera*, *FrameServer*, *MediaFoundation* -ErrorAction SilentlyContinue | Where-Object RecordCount | ForEach-Object { '== ' + \$_.LogName; Get-WinEvent -LogName \$_.LogName -MaxEvents 15 | Format-Table -AutoSize -Wrap TimeCreated, Id, LevelDisplayName, Message }"
