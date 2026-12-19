@@ -188,6 +188,48 @@ impl CompositeDevice {
         self.desc.configs.iter_mut().try_for_each(&mut f)
     }
 
+    /// Makes Windows bind WinUSB to the video functions (interface associations of class 0x0e)
+    /// of the first configuration, or to the whole device when it has a single interface, through
+    /// MS OS 2.0 descriptors, in place of its UVC driver: libusb and libuvc reach the device then.
+    /// Replaces any MS OS 2.0 capability of the BOS, adding one (bcdUSB 2.01) when there is none.
+    pub fn use_winusb(&mut self) {
+        let Some(cfg) = self.desc.configs.first() else {
+            return;
+        };
+        let mut firsts = Vec::new();
+        let mut interfaces = 0;
+        let mut i = 0;
+        while i + 2 <= cfg.len() && cfg[i] >= 2 {
+            let d = &cfg[i..(i + cfg[i] as usize).min(cfg.len())];
+            if d[1] == dtype::INTERFACE_ASSOCIATION && d.len() >= 8 && d[4] == 0x0e {
+                firsts.push(d[2]);
+            }
+            if d[1] == dtype::INTERFACE && d.len() >= 4 && d[3] == 0 {
+                interfaces += 1;
+            }
+            i += cfg[i] as usize;
+        }
+        let guid = |iface: u8| format!("{{8f1c1e4a-6f3b-4d5e-9b1a-7c3e5d0a00{iface:02x}}}");
+        let set = if interfaces <= 1 {
+            msos::winusb_device_set(&guid(0))
+        } else {
+            msos::winusb_set(&firsts, guid)
+        };
+        let mut bos = self
+            .desc
+            .bos
+            .clone()
+            .unwrap_or_else(|| vec![5, dtype::BOS, 5, 0, 0]);
+        let cap = msos::capability_descriptor(set.len() as u16, msos::WINUSB_VENDOR_CODE);
+        msos::replace_capability(&mut bos, &cap);
+        self.desc.bos = Some(bos);
+        self.desc.ms_os20 = Some(set);
+        let dev = &mut self.desc.device;
+        if dev.len() >= 4 && u16::from_le_bytes([dev[2], dev[3]]) < 0x0201 {
+            dev[2..4].copy_from_slice(&0x0201u16.to_le_bytes());
+        }
+    }
+
     fn view(&self) -> Option<&ConfigView> {
         self.views
             .iter()
