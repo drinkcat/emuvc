@@ -96,8 +96,36 @@ jobs:
           $p = Start-Process -Wait -PassThru .\usbip-setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=usbip-install.log'
           "installer exit code: $($p.ExitCode)"
           if ($p.ExitCode -ne 0) { Get-Content usbip-install.log; exit 1 }
+      - name: Crash dumps
+        shell: pwsh
+        run: |
+          $k = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\stream_test.exe'
+          New-Item -Force $k | Out-Null
+          New-ItemProperty -Force $k -Name DumpFolder -PropertyType ExpandString -Value "$env:RUNNER_TEMP\dumps" | Out-Null
+          New-ItemProperty -Force $k -Name DumpType -PropertyType DWord -Value 2 | Out-Null
+          New-ItemProperty -Force $k -Name DumpCount -PropertyType DWord -Value 5 | Out-Null
+          Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Debuggers' -Recurse -Filter cdb.exe -ErrorAction SilentlyContinue | Select-Object FullName
       - name: USB/IP test
         shell: msys2 {0}
         env:
-          WINDOWS_USBIP_REPEAT: 15
+          WINDOWS_USBIP_REPEAT: 30
         run: scripts/windows-usbip-test.sh
+      - name: Crash dump analysis
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $cdb = (Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Debuggers' -Recurse -Filter cdb.exe -ErrorAction SilentlyContinue | Where-Object FullName -match 'x64' | Select-Object -First 1).FullName
+          $tests = (Resolve-Path target\libuvc-build\tests).Path
+          foreach ($d in Get-ChildItem "$env:RUNNER_TEMP\dumps" -Filter *.dmp -ErrorAction SilentlyContinue) {
+            "== $($d.Name)"
+            if ($cdb) { & $cdb -z $d.FullName -y $tests -i $tests -c '.ecxr; kn 40; ~* kn 20; lm; q' 2>&1 | Select-Object -Last 200 }
+          }
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: crash-dumps
+          path: |
+            ${{ runner.temp }}/dumps
+            target/libuvc-build/tests/*.exe
+            target/libuvc-build/tests/*.dll
+          if-no-files-found: ignore

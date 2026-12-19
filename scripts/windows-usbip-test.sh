@@ -100,12 +100,13 @@ check "$TESTS/stream_test.exe" -d 046d:0843 --controls
 check "$TESTS/api_test.exe" -d 1209:0001 info controls
 
 if [ -n "${WINDOWS_USBIP_REPEAT:-}" ]; then
-  step "WIP: repeat under gdb"
+  step "WIP: repeat (crash dumps: Windows Error Reporting)"
   for i in $(seq "$WINDOWS_USBIP_REPEAT"); do
-    for args in "-d 1209:0001 -f mjpeg -s 640x480 -r 30 -n 30 -t 20" "-d 046d:0843 -f mjpeg -s 1280x720 -r 30 -n 10 -t 20"; do
+    for args in "-d 1209:0001 -f mjpeg -s 640x480 -r 30 -n 30 -t 20" "-d 1209:0001 -f yuyv -s 640x480 -r 30 -n 10 -t 20" "-d 046d:0843 -f mjpeg -s 1280x720 -r 30 -n 10 -t 20"; do
+      rc=0
       # shellcheck disable=SC2086
-      out=$(gdb -q -batch -ex run -ex bt -ex 'thread apply all bt' --args "$TESTS/stream_test.exe" $args 2>&1)
-      if echo "$out" | grep -q "received signal"; then echo "CRASH ($i: $args)"; echo "$out" | tail -n 120; fi
+      "$TESTS/stream_test.exe" $args >/dev/null 2>&1 || rc=$?
+      [ $rc = 0 ] || echo "rc=$rc ($i: $args)"
     done
   done
   echo "repeat done"
