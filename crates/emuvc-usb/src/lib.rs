@@ -14,6 +14,7 @@ pub mod desc;
 pub mod device;
 pub mod fault;
 pub mod host;
+pub mod msos;
 pub mod rng;
 pub mod status;
 pub mod types;
