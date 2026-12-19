@@ -31,8 +31,20 @@ static int n_ok, n_soft, n_fail;
 static int opt_vid, opt_pid, opt_index, opt_ms = 1000, opt_lenient, opt_leave_open;
 static int opt_short; /* -s: every control reply is short, so every typed control must fail */
 /* Newer than some libuvc refs the suite can test (LIBUVC_REF): called only when present. */
+#ifdef _WIN32
+/* No weak imports from a DLL: look it up in libuvc.dll. */
+#include <windows.h>
+typedef uvc_error_t (*power_mode_bitmap_fn)(uvc_device_handle_t *, uint8_t *, enum uvc_req_code);
+static power_mode_bitmap_fn uvc_get_power_mode_bitmap;
+static void find_optional_api(void) {
+  HMODULE m = GetModuleHandleA("libuvc.dll");
+  if (m) uvc_get_power_mode_bitmap = (power_mode_bitmap_fn)(void (*)(void))GetProcAddress(m, "uvc_get_power_mode_bitmap");
+}
+#else
 extern uvc_error_t uvc_get_power_mode_bitmap(uvc_device_handle_t *devh, uint8_t *bitmap,
                                              enum uvc_req_code req_code) __attribute__((weak));
+static void find_optional_api(void) {}
+#endif
 static int must_fail; /* absent mode: the typed controls of a unit the device lacks must fail */
 static const char *cur_mode = "";
 
@@ -61,6 +73,28 @@ static void on_alarm(int s) {
   if (write(1, m, sizeof m - 1) < 0) {}
   _exit(3);
 }
+
+#ifdef _WIN32
+/* No SIGALRM: a thread watches the deadline alarm() sets. */
+static volatile LONG64 wd_deadline; /* GetTickCount64() ms, 0: off */
+static DWORD WINAPI watchdog_thread(LPVOID arg) {
+  (void)arg;
+  for (;;) {
+    Sleep(100);
+    LONG64 d = InterlockedCompareExchange64(&wd_deadline, 0, 0);
+    if (d && (LONG64)GetTickCount64() >= d) on_alarm(0);
+  }
+  return 0;
+}
+static unsigned wd_alarm(unsigned s) {
+  InterlockedExchange64(&wd_deadline, s ? (LONG64)GetTickCount64() + 1000LL * s : 0);
+  return 0;
+}
+#define alarm wd_alarm
+static void start_watchdog(void) { CloseHandle(CreateThread(NULL, 0, watchdog_thread, NULL, 0, NULL)); }
+#else
+static void start_watchdog(void) { signal(SIGALRM, on_alarm); }
+#endif
 
 /* ---- discovery helpers ---- */
 static uvc_context_t *ctx;
@@ -1801,7 +1835,8 @@ int main(int argc, char **argv) {
     else { usage(); return 2; }
   }
   if (!nm) { usage(); return 2; }
-  signal(SIGALRM, on_alarm);
+  start_watchdog();
+  find_optional_api();
   int rc = 0;
   for (int m = 0; m < nm; m++) {
     int all = !strcmp(modes[m], "all"), hit = 0;

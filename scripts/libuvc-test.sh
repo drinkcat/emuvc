@@ -16,6 +16,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${LIBUVC_BUILD:-$ROOT/target/libuvc-build}"
 OUT="$BUILD/tests"
 SHIM="$ROOT/target/debug/libemuvc_libusb.so"
+# Windows (MSYS2, MinGW): no LD_PRELOAD and no rpath. Programs load the DLLs next to them first, so
+# libuvc's DLL goes there, and the shim as libusb-1.0.dll.
+WINDOWS=0
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WINDOWS=1; SHIM="$ROOT/target/debug/emuvc_libusb.dll" ;; esac
 CFG="$ROOT/tests/libuvc/configs"
 PATTERN=""
 VERBOSE=0
@@ -69,14 +73,20 @@ cmake -S "$LIBUVC_SRC" -B "$BUILD" -DCMAKE_BUILD_TYPE=Debug ${LIBUVC_CMAKE_FLAGS
 cmake --build "$BUILD" -j"$(nproc)" >>"$ROOT/target/libuvc-build.log" 2>&1 \
   || { tail -20 "$ROOT/target/libuvc-build.log"; exit 2; }
 mkdir -p "$OUT"
+RPATH=(-Wl,-rpath,"$BUILD")
+if [ $WINDOWS = 1 ]; then
+  RPATH=()
+  cp "$BUILD"/libuvc*.dll "$OUT/"
+  cp "$SHIM" "$OUT/libusb-1.0.dll"
+fi
 # shellcheck disable=SC2046,SC2086
 cc -g -O1 -Wall -Wextra ${LIBUVC_TEST_CFLAGS:-} -o "$OUT/stream_test" "$ROOT/tests/libuvc/stream_test.c" \
-  -I"$LIBUVC_SRC/include" -I"$BUILD/include" -L"$BUILD" -luvc -Wl,-rpath,"$BUILD" \
+  -I"$LIBUVC_SRC/include" -I"$BUILD/include" -L"$BUILD" -luvc "${RPATH[@]}" \
   $(pkg-config --cflags --libs libjpeg libusb-1.0) -lpthread
 # api_test uses libuvc internals (libuvc_internal.h) and libusb directly
 # shellcheck disable=SC2046,SC2086
 cc -g -O1 -Wall -Wextra ${LIBUVC_TEST_CFLAGS:-} -o "$OUT/api_test" "$ROOT/tests/libuvc/api_test.c" \
-  -I"$LIBUVC_SRC/include" -I"$BUILD/include" -L"$BUILD" -luvc -Wl,-rpath,"$BUILD" \
+  -I"$LIBUVC_SRC/include" -I"$BUILD/include" -L"$BUILD" -luvc "${RPATH[@]}" \
   $(pkg-config --cflags --libs libjpeg libusb-1.0) -lpthread
 
 # ---- runner ----

@@ -1,0 +1,62 @@
+name: Windows
+
+on:
+  push:
+    branches: [windows, "windows-*"]
+  workflow_dispatch:
+    inputs:
+      libuvc_repo:
+        description: libuvc repository to test
+        default: https://github.com/libuvc/libuvc
+      libuvc_ref:
+        description: Branch, tag or ref (e.g. pull/336/head)
+        default: master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  LIBUVC_REPO: ${{ inputs.libuvc_repo || 'https://github.com/libuvc/libuvc' }}
+  LIBUVC_REF: ${{ inputs.libuvc_ref || 'master' }}
+
+jobs:
+  libuvc-mingw:
+    name: libuvc suite, Windows (MinGW)
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install # the version in rust-toolchain.toml
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p emuvc-libusb
+      # UCRT64: the C runtime Rust's MSVC target uses too, so the shim and libuvc share one heap
+      # (libusb_free_transfer frees buffers libuvc allocated).
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-libjpeg-turbo
+            mingw-w64-ucrt-x86_64-libusb
+      - name: libuvc suite
+        shell: msys2 {0}
+        env:
+          CMAKE_GENERATOR: Ninja
+        run: LIBUVC_TEST_NAME=windows LIBUVC_TEST_MARKDOWN="$(cygpath -u "$RUNNER_TEMP")/report.md" scripts/libuvc-test.sh
+      - name: libuvc build log
+        if: failure()
+        shell: msys2 {0}
+        run: cat target/libuvc-build.log || true
+      - name: Job summary
+        if: ${{ !cancelled() }}
+        shell: msys2 {0}
+        run: f="$(cygpath -u "$RUNNER_TEMP")/report.md"; if [ -f "$f" ]; then cat "$f" >> "$(cygpath -u "$GITHUB_STEP_SUMMARY")"; fi

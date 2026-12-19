@@ -12,6 +12,7 @@
 
 mod meta;
 
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -113,7 +114,8 @@ enum Cmd {
         clock_hz: Option<u32>,
         file: PathBuf,
     },
-    /// Run a program against emulated devices (LD_PRELOADs the libusb shim).
+    /// Run a program against emulated devices (LD_PRELOADs the libusb shim; on Windows, puts it
+    /// first in PATH as libusb-1.0.dll).
     Run {
         /// Device model (repeat for several; `generic:FILE` for a dump).
         #[arg(short, long)]
@@ -124,7 +126,7 @@ enum Cmd {
         /// realtime or virtual.
         #[arg(long)]
         clock: Option<String>,
-        /// Path to libemuvc_libusb.so (default: next to this binary).
+        /// Path to libemuvc_libusb.so, emuvc_libusb.dll on Windows (default: next to this binary).
         #[arg(long)]
         shim: Option<PathBuf>,
         #[arg(trailing_var_arg = true, required = true)]
@@ -150,9 +152,12 @@ fn main() -> ExitCode {
             config,
             clock,
         } => usbip(&listen, device, config, clock),
+        #[cfg(target_os = "linux")]
         Cmd::UsbipAttach { server, busid } => emuvc_usbip::attach_vhci(server.as_str(), &busid)
             .map(|port| println!("attached {busid} to vhci port {port}"))
             .map_err(|e| format!("attach {busid}: {e}")),
+        #[cfg(not(target_os = "linux"))]
+        Cmd::UsbipAttach { .. } => Err("usbip-attach needs Linux's vhci-hcd".into()),
         Cmd::CheckFrames { format, size, file } => check_frames(&format, &size, &file),
         Cmd::CheckMeta {
             metadata_every,
@@ -397,7 +402,11 @@ fn run(
         Some(s) => s,
         None => std::env::current_exe()
             .map_err(|e| e.to_string())?
-            .with_file_name("libemuvc_libusb.so"),
+            .with_file_name(if cfg!(windows) {
+                "emuvc_libusb.dll"
+            } else {
+                "libemuvc_libusb.so"
+            }),
     };
     if !shim.exists() {
         return Err(format!(
@@ -408,11 +417,6 @@ fn run(
     let shim = shim.canonicalize().map_err(|e| e.to_string())?;
     let mut cmd = std::process::Command::new(&command[0]);
     cmd.args(&command[1..]);
-    let preload = match std::env::var("LD_PRELOAD") {
-        Ok(p) if !p.is_empty() => format!("{}:{p}", shim.display()),
-        _ => shim.display().to_string(),
-    };
-    cmd.env("LD_PRELOAD", preload);
     if !device.is_empty() {
         cmd.env("EMUVC_DEVICE", device.join(","));
     }
@@ -422,7 +426,51 @@ fn run(
     if let Some(c) = clock {
         cmd.env("EMUVC_CLOCK", c);
     }
-    Err(format!("{}: {}", command[0], cmd.exec()))
+    exec_with_shim(cmd, &shim, &command[0])
+}
+
+/// Runs `cmd` with the shim preloaded, in place of this process.
+#[cfg(unix)]
+fn exec_with_shim(
+    mut cmd: std::process::Command,
+    shim: &std::path::Path,
+    name: &str,
+) -> Result<(), String> {
+    let preload = match std::env::var("LD_PRELOAD") {
+        Ok(p) if !p.is_empty() => format!("{}:{p}", shim.display()),
+        _ => shim.display().to_string(),
+    };
+    cmd.env("LD_PRELOAD", preload);
+    Err(format!("{name}: {}", cmd.exec()))
+}
+
+/// Windows has no preloading: a program loads the first libusb-1.0.dll it finds, from its own
+/// directory, then the system ones, then PATH. Copy the shim under that name into a directory of
+/// its own, first in PATH, and run `cmd` to its end. A libusb-1.0.dll next to the program still wins.
+#[cfg(windows)]
+fn exec_with_shim(
+    mut cmd: std::process::Command,
+    shim: &std::path::Path,
+    name: &str,
+) -> Result<(), String> {
+    let dir = shim.with_file_name("emuvc-shim");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let dll = dir.join("libusb-1.0.dll");
+    std::fs::copy(shim, &dll).map_err(|e| format!("{}: {e}", dll.display()))?;
+    let mut path = vec![dir];
+    path.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    cmd.env(
+        "PATH",
+        std::env::join_paths(path).map_err(|e| e.to_string())?,
+    );
+    let status = cmd.status().map_err(|e| format!("{name}: {e}"))?;
+    match status.code() {
+        Some(0) => Ok(()),
+        Some(c) => std::process::exit(c),
+        None => Err(format!("{name}: {status}")),
+    }
 }
 
 fn usbip(
