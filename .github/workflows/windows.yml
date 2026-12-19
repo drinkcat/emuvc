@@ -15,10 +15,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 env:
   CARGO_TERM_COLOR: always
   LIBUVC_REPO: ${{ inputs.libuvc_repo || 'https://github.com/drinkcat/libuvc' }} # WIP
