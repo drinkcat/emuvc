@@ -51,18 +51,13 @@ winusb = true
 [[device]]
 model = "luxvisions-30c9-0052"
 
-# WIP variants of the Luxvisions.
+# WIP variants of the Luxvisions (RGB MSXU: unit 5, the 3rd XU, bmControls 06 01 = 2, 3, 9).
 [[device]]
 model = "luxvisions-30c9-0052"
-wip_product_id = 0x0055 # MSXU exposure and EV compensation synchronous
-[[device.control]]
-entity = 5
-selector = 2
-info = 0x03
-[[device.control]]
-entity = 5
-selector = 3
-info = 0x03
+wip_product_id = 0x0055 # RGB MSXU without the metadata control (bmControls 06 00)
+[[device.patch]]
+target = { iface = "vc", subtype = 0x06, nth = 2 }
+set = [[25, 0x00]]
 
 [[device]]
 model = "luxvisions-30c9-0052"
@@ -74,15 +69,18 @@ set = [[4, 0x00]]
 
 [[device]]
 model = "luxvisions-30c9-0052"
-wip_product_id = 0x0057 # MSXU exposure and EV compensation read-only
+wip_product_id = 0x0057 # RGB MSXU metadata: 4 KB at most
 [[device.control]]
 entity = 5
-selector = 2
-info = 0x01
-[[device.control]]
-entity = 5
-selector = 3
-info = 0x01
+selector = 9
+max = [4, 0, 0, 0]
+
+[[device]]
+model = "luxvisions-30c9-0052"
+wip_product_id = 0x0058 # no RGB MSXU (its GUID changed), the IR one kept
+[[device.patch]]
+target = { iface = "vc", subtype = 0x06, nth = 2 }
+set = [[4, 0x00]]
 EOF
 # The server lives as long as this script: CI kills what a step leaves behind.
 EMUVC_LOG="${EMUVC_LOG:-info,emuvc_uvc::function=debug}" "$EMUVC" usbip -c "$WORK/usbip.toml" >"$WORK/usbip.log" 2>&1 &
@@ -90,7 +88,7 @@ server=$!
 trap '"$USBIP" detach --all >/dev/null 2>&1; kill $server 2>/dev/null' EXIT
 sleep 2
 "$USBIP" list -r 127.0.0.1 || { cat "$WORK/usbip.log"; exit 2; }
-for b in 1-1 1-2 1-3 1-4 1-5 1-6; do "$USBIP" attach -r 127.0.0.1 -b "$b" || fail=1; done
+for b in 1-1 1-2 1-3 1-4 1-5 1-6 1-7; do "$USBIP" attach -r 127.0.0.1 -b "$b" || fail=1; done
 "$USBIP" port
 
 # service INSTANCE_ID_PATTERN: the driver Windows runs for the present device(s) matching it.
@@ -123,7 +121,7 @@ ps "Get-PnpDevice -PresentOnly | Where-Object { \$_.InstanceId -match 'VID_(1209
 
 step "libuvc through the real libusb (WinUSB)"
 # The Luxvisions too: libuvc lists it, though usbvideo has it.
-check sh -c "'$TESTS/stream_test.exe' --list | grep -q 'devices: 6'"
+check sh -c "'$TESTS/stream_test.exe' --list | grep -q 'devices: 7'"
 "$TESTS/stream_test.exe" --list
 # As in the VM test: over USB/IP frames can arrive in bursts, and libuvc hands its callback the
 # newest completed frame only.
@@ -169,7 +167,7 @@ capture "$WORK/mf.yuyv" yuyv 640x480 "$WORK/mf_capture.exe" 'vid_30c9&pid_0052&m
 capture "$WORK/mf.grey" grey 640x360 "$WORK/mf_capture.exe" 'vid_30c9&pid_0052&mi_02' L8 640x360 15 "$WORK/mf.grey"
 
 step "WIP: Media Foundation on the variants"
-for pid in 0052 0055 0057 0056; do
+for pid in 0052 0055 0057 0058 0056; do
   echo "-- $pid"
   n0=$(wc -l <"$WORK/usbip.log")
   "$WORK/mf_capture.exe" "vid_30c9&pid_$pid&mi_00" YUY2 640x480 10 "$WORK/v.yuyv"; echo "  rc=$?"
