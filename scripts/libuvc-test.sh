@@ -143,7 +143,11 @@ CHECK_RE=""; CHECK_NOT_RE=""; EXPECT_RC=""; BUG=""; BUG_CRASH=""
 D=EMUVC_DEVICE=luxvisions-30c9-0052
 V=EMUVC_CLOCK=virtual
 
-run_case mjpeg-1080p pass $D -- -f mjpeg -s 1920x1080 -r 30 -n 60 -t 15 --fps-tol 10
+# On the real-time clock, the camera skips a frame when the host hasn't taken the previous one in time (an
+# event thread stalled for a frame interval, 33 ms, as on loaded CI runners under ASan): a couple of gaps are
+# host scheduling. The rate must hold. On the virtual clock the camera waits for the host: no frame may be lost.
+run_case mjpeg-1080p pass $D -- -f mjpeg -s 1920x1080 -r 30 -n 60 -t 15 --fps-tol 10 --max-gaps 2
+run_case mjpeg-1080p-virtual pass $D $V -- -f mjpeg -s 1920x1080 -r 30 -n 60 -t 15
 run_case yuyv-vga pass $D -- -f yuyv -s 640x480 -r 30 -n 60 -t 15
 run_case yuyv-1080p pass $D -- -f yuyv -s 1920x1080 -r 5 -n 10 -t 20
 run_case virtual-clock pass $D $V -- -f mjpeg -s 640x480 -r 30 -n 300 -t 9
