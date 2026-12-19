@@ -256,7 +256,10 @@ impl Host {
         let engine = Engine::new(cfg, shared.clone(), rx);
         let thread = thread::Builder::new()
             .name("emuvc-host".into())
-            .spawn(move || engine.run())
+            .spawn(move || {
+                precise_timers();
+                engine.run()
+            })
             .expect("spawn host engine");
         *shared.engine_thread.lock().unwrap() = Some(thread.thread().id());
         Host {
@@ -1387,5 +1390,63 @@ impl std::fmt::Debug for HexBytes<'_> {
             write!(f, " ... ({} bytes)", self.0.len())?;
         }
         Ok(())
+    }
+}
+
+/// The engine waits a few microframes (125 us) or its virtual clock's grace (2 ms) at a time. On
+/// macOS, at least in the VMs of CI runners, an ordinary thread's short wait lasts 4-7 times
+/// longer (a 2 ms wait 9 ms, whatever its QoS class), which makes every control transfer slow.
+/// Mach's time-constraint (real-time) policy, which audio threads use, keeps such waits close to
+/// what they ask: 125 us periods, 50 us of work each. A thread that works longer than it said is
+/// demoted to an ordinary one by the kernel, no worse than without.
+fn precise_timers() {
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::c_void;
+        #[repr(C)]
+        struct TimebaseInfo {
+            numer: u32,
+            denom: u32,
+        }
+        #[repr(C)]
+        struct TimeConstraintPolicy {
+            period: u32,
+            computation: u32,
+            constraint: u32,
+            preemptible: i32,
+        }
+        const THREAD_TIME_CONSTRAINT_POLICY: u32 = 2;
+        const THREAD_TIME_CONSTRAINT_POLICY_COUNT: u32 = 4;
+        unsafe extern "C" {
+            fn mach_timebase_info(info: *mut TimebaseInfo) -> i32;
+            fn pthread_self() -> *mut c_void;
+            fn pthread_mach_thread_np(thread: *mut c_void) -> u32;
+            fn thread_policy_set(thread: u32, flavor: u32, policy: *mut i32, count: u32) -> i32;
+        }
+        let mut tb = TimebaseInfo { numer: 0, denom: 0 };
+        // SAFETY: tb is a valid out-parameter.
+        if unsafe { mach_timebase_info(&mut tb) } != 0 || tb.numer == 0 {
+            return;
+        }
+        // Mach absolute time units per microsecond.
+        let us = |n: u64| (n * 1000 * tb.denom as u64 / tb.numer as u64) as u32;
+        let mut policy = TimeConstraintPolicy {
+            period: us(125),
+            computation: us(50),
+            constraint: us(100),
+            preemptible: 1,
+        };
+        // SAFETY: the calling thread's own port, and a policy of the flavor's size.
+        let kr = unsafe {
+            thread_policy_set(
+                pthread_mach_thread_np(pthread_self()),
+                THREAD_TIME_CONSTRAINT_POLICY,
+                &mut policy as *mut TimeConstraintPolicy as *mut i32,
+                THREAD_TIME_CONSTRAINT_POLICY_COUNT,
+            )
+        };
+        if kr != 0 {
+            log::debug!("host engine: no time-constraint policy (kern_return {kr})");
+        }
     }
 }

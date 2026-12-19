@@ -23,7 +23,7 @@ cargo build
 # Any libusb program sees the emulated camera instead of real devices (no root):
 target/debug/emuvc run -- lsusb -v -d 30c9:0052
 target/debug/emuvc run -- ../libuvc/build/example
-# (same as LD_PRELOAD=target/debug/libemuvc_libusb.so <program>)
+# (same as LD_PRELOAD=target/debug/libemuvc_libusb.so <program>; macOS: docs/MACOS.md)
 
 target/debug/emuvc models               # device catalogue (incl. "synthetic", "lsusb")
 target/debug/emuvc run -d lsusb:bug-report.txt -- ./app   # emulate a camera from `lsusb -v` text

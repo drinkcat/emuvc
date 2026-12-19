@@ -104,12 +104,38 @@ jobs:
       - if: always()
         run: rm -rf target/libuvc-* target/vm # see the libuvc job
 
+  libuvc-macos:
+    name: libuvc suite, macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      # bash: the script needs a newer one than macOS's 3.2; coreutils: GNU timeout (gtimeout).
+      - run: brew install bash coreutils pkgconf libusb jpeg-turbo
+      - run: rustup toolchain install # the version in rust-toolchain.toml
+      - uses: Swatinem/rust-cache@v2
+      - name: libuvc suite
+        run: LIBUVC_TEST_NAME=macOS LIBUVC_TEST_MARKDOWN="$RUNNER_TEMP/report.md" scripts/libuvc-test.sh
+      - name: libuvc build log
+        if: failure()
+        run: cat target/libuvc-build.log || true
+      - name: Job summary
+        if: ${{ !cancelled() }}
+        run: if [ -f "$RUNNER_TEMP/report.md" ]; then cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: report-4-macos
+          path: ${{ runner.temp }}/report.md
+          if-no-files-found: ignore
+      - if: always()
+        run: rm -rf target/libuvc-* # see the libuvc job
+
   # Posts the libuvc suite reports (counts, failures, known libuvc bugs, XPASS) as one pull request
   # comment, updated in place on later pushes. Not for pull requests from forks: their token is
   # read-only.
   report:
     name: libuvc results on the pull request
-    needs: [libuvc, libuvc-asan]
+    needs: [libuvc, libuvc-asan, libuvc-macos]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-26.04
     permissions:

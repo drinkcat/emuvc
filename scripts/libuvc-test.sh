@@ -16,6 +16,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${LIBUVC_BUILD:-$ROOT/target/libuvc-build}"
 OUT="$BUILD/tests"
 SHIM="$ROOT/target/debug/libemuvc_libusb.so"
+# macOS: programs bind libusb's functions to libusb-1.0.0.dylib by name, so no preloading.
+# dyld looks for that file name in DYLD_LIBRARY_PATH first: a directory holding the shim under it.
+# macOS drops DYLD_* variables for its protected programs (/bin/sh...): `env` sets it last, see run_case.
+MACOS=0
+case "$(uname -s)" in Darwin) MACOS=1; SHIM="$ROOT/target/debug/libemuvc_libusb.dylib" ;; esac
+# GNU timeout: Homebrew's coreutils names it gtimeout.
+TIMEOUT="timeout"
+command -v timeout >/dev/null || TIMEOUT=gtimeout
 CFG="$ROOT/tests/libuvc/configs"
 PATTERN=""
 VERBOSE=0
@@ -66,9 +74,19 @@ fi
 (cd "$ROOT" && cargo build -q -p emuvc-libusb)
 # shellcheck disable=SC2086
 cmake -S "$LIBUVC_SRC" -B "$BUILD" -DCMAKE_BUILD_TYPE=Debug ${LIBUVC_CMAKE_FLAGS:-} >"$ROOT/target/libuvc-build.log" 2>&1
-cmake --build "$BUILD" -j"$(nproc)" >>"$ROOT/target/libuvc-build.log" 2>&1 \
+cmake --build "$BUILD" -j"$(getconf _NPROCESSORS_ONLN)" >>"$ROOT/target/libuvc-build.log" 2>&1 \
   || { tail -20 "$ROOT/target/libuvc-build.log"; exit 2; }
 mkdir -p "$OUT"
+PRELOAD=(LD_PRELOAD="${LIBUVC_PRELOAD:+$LIBUVC_PRELOAD:}$SHIM")
+WEAK=()
+if [ $MACOS = 1 ]; then
+  mkdir -p "$OUT/emuvc-shim"
+  ln -sf "$SHIM" "$OUT/emuvc-shim/libusb-1.0.0.dylib"
+  PRELOAD=(DYLD_LIBRARY_PATH="$OUT/emuvc-shim")
+  # api_test's optional libuvc functions (its __attribute__((weak)) declarations): may be missing
+  # from libuvc, resolved at run time. macOS's linker wants each one named.
+  WEAK=("-Wl,-U,_uvc_get_power_mode_bitmap" "-Wl,-U,_uvc_get_control_interface")
+fi
 # shellcheck disable=SC2046,SC2086
 cc -g -O1 -Wall -Wextra ${LIBUVC_TEST_CFLAGS:-} -o "$OUT/stream_test" "$ROOT/tests/libuvc/stream_test.c" \
   -I"$LIBUVC_SRC/include" -I"$BUILD/include" -L"$BUILD" -luvc -Wl,-rpath,"$BUILD" \
@@ -77,7 +95,7 @@ cc -g -O1 -Wall -Wextra ${LIBUVC_TEST_CFLAGS:-} -o "$OUT/stream_test" "$ROOT/tes
 # shellcheck disable=SC2046,SC2086
 cc -g -O1 -Wall -Wextra ${LIBUVC_TEST_CFLAGS:-} -o "$OUT/api_test" "$ROOT/tests/libuvc/api_test.c" \
   -I"$LIBUVC_SRC/include" -I"$BUILD/include" -L"$BUILD" -luvc -Wl,-rpath,"$BUILD" \
-  $(pkg-config --cflags --libs libjpeg libusb-1.0) -lpthread
+  $(pkg-config --cflags --libs libjpeg libusb-1.0) -lpthread ${WEAK[@]+"${WEAK[@]}"}
 
 # ---- runner ----
 PASS=0; FAIL=0; XFAIL=0
@@ -104,8 +122,18 @@ run_case() {
   # Emulator-side frame stats ("stop streaming ... frames_dropped") help tell
   # device drops from host drops when a case fails.
   # timeout stays outside LD_PRELOAD: only the test process gets the shim (and libasan).
-  timeout 60 env LD_PRELOAD="${LIBUVC_PRELOAD:+$LIBUVC_PRELOAD:}$SHIM" EMUVC_LOG="${EMUVC_LOG:-emuvc_uvc::stream=info}" "${envs[@]}" "$OUT/${TEST_BIN:-stream_test}" "$@" >"$TMP" 2>&1 || rc=$?
+  $TIMEOUT 60 env "${PRELOAD[@]}" EMUVC_LOG="${EMUVC_LOG:-emuvc_uvc::stream=info}" "${envs[@]}" "$OUT/${TEST_BIN:-stream_test}" "$@" >"$TMP" 2>&1 || rc=$?
   local secs=$((SECONDS - t0)) rc_ok=0 re_ok=1 clean=0 verdict=FAIL
+  # macOS: no core dumps on a runner. A crash (a signal but SIGTERM/SIGKILL, so no timeout) runs again
+  # under lldb, for a backtrace in the case's output: every thread's, then the crashed thread's top
+  # frames again, last, where a failure's output (its last lines) shows them. SIGALRM passes through.
+  if [ $MACOS = 1 ] && [ $rc -gt 128 ] && [ $rc -lt 160 ] && [ $rc != 137 ] && [ $rc != 143 ] && command -v lldb >/dev/null; then
+    { echo "--- lldb, the case again:"
+      $TIMEOUT -k 10 120 env EMUVC_LOG=warn "${envs[@]}" lldb --batch \
+        -o "settings set target.env-vars ${PRELOAD[*]}" -o "process handle SIGALRM -s false -p true" \
+        -o run -k "thread backtrace all" -k "thread backtrace 12" -k quit -- "$OUT/${TEST_BIN:-stream_test}" "$@" 2>&1 | tail -n 200 || true
+    } >>"$TMP"
+  fi
   [ $rc -eq "${EXPECT_RC:-0}" ] && rc_ok=1
   if [ -n "${CHECK_RE:-}" ] && ! grep -Eq "$CHECK_RE" "$TMP"; then re_ok=0; echo "(missing output /$CHECK_RE/)" >>"$TMP"; fi
   if [ -n "${CHECK_NOT_RE:-}" ] && grep -Eq "$CHECK_NOT_RE" "$TMP"; then re_ok=0; echo "(unexpected output /$CHECK_NOT_RE/)" >>"$TMP"; fi
@@ -216,7 +244,8 @@ BUG="libuvc PR #381: libuvc takes interface numbers for positions in the configu
 USBFS_LOG=EMUVC_LOG=emuvc_libusb=warn,emuvc_uvc::stream=info
 CHECK_RE='usbfs: 98304-byte URB refused' run_case usbfs-memory-1mb pass $USBFS_LOG EMUVC_CONFIG="$CFG/usbfs-memory-1mb.toml" -- \
   -f yuyv -s 640x480 -r 30 -n 60 -t 15
-CHECK_RE='usbfs: 32768-byte URB refused' run_case usbfs-memory-1mb-bulk pass $USBFS_LOG EMUVC_CONFIG="$CFG/usbfs-memory-1mb-bulk.toml" -- \
+# Not on macOS: libuvc submits 20 transfers there (LIBUVC_NUM_TRANSFER_BUFS), and 20 bulk ones fit.
+[ $MACOS = 1 ] || CHECK_RE='usbfs: 32768-byte URB refused' run_case usbfs-memory-1mb-bulk pass $USBFS_LOG EMUVC_CONFIG="$CFG/usbfs-memory-1mb-bulk.toml" -- \
   -f yuyv -s 640x480 -r 30 -n 60 -t 15
 # Some Android kernels refuse every URB past a size (libuvc#326, #299: "submiturb failed, errno=12"), here
 # libuvc's 96 KiB isochronous transfers. No transfer can be submitted: uvc_start_streaming() must fail, with
