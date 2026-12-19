@@ -317,11 +317,19 @@ static void mode_info(void) {
     libusb_exit(uctx);
   }
 
-  /* second context while the first has the device open: BUSY */
+  /* a second uvc_open() while the device is open: BUSY. Through the real libusb on Windows and
+     macOS, the OS refuses before libuvc can tell (measured over USB/IP): WinUSB opens the device
+     exclusively (libusb_open), macOS the interface (libusb_claim_interface). That is ACCESS. */
   expect(open_device() == 0, "open device");
   if (!devh) return;
   uvc_device_handle_t *dup = NULL;
-  expect(uvc_open(dev, &dup) == UVC_ERROR_BUSY, "double open is BUSY");
+  uvc_error_t de = uvc_open(dev, &dup);
+#if defined(_WIN32) || defined(__APPLE__)
+  expect(de == UVC_ERROR_BUSY || de == UVC_ERROR_ACCESS, "double open is BUSY (or ACCESS): %s", uvc_strerror(de));
+#else
+  expect(de == UVC_ERROR_BUSY, "double open is BUSY: %s", uvc_strerror(de));
+#endif
+  if (de == UVC_SUCCESS && dup) uvc_close(dup);
   uvc_device_t *got = uvc_get_device(devh); /* takes a reference */
   expect(got == dev, "uvc_get_device");
   uvc_unref_device(got);
