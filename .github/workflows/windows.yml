@@ -18,7 +18,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   LIBUVC_REPO: ${{ inputs.libuvc_repo || 'https://github.com/drinkcat/libuvc' }} # WIP
-  LIBUVC_REF: ${{ inputs.libuvc_ref || 'windows' }} # WIP
+  LIBUVC_REF: ${{ inputs.libuvc_ref || 'windows-test' }} # WIP
 
 jobs:
   libuvc-mingw:
