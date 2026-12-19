@@ -99,18 +99,35 @@ check "$TESTS/stream_test.exe" -d 046d:0843 -f yuyv -s 640x480 -r 30 -n 30 -t 20
 check "$TESTS/stream_test.exe" -d 046d:0843 --controls
 check "$TESTS/api_test.exe" -d 1209:0001 info controls
 
-if [ -n "${WINDOWS_USBIP_REPEAT:-}" ]; then
-  step "WIP: repeat (crash dumps: Windows Error Reporting)"
-  for i in $(seq "$WINDOWS_USBIP_REPEAT"); do
-    for args in "-d 1209:0001 -f mjpeg -s 640x480 -r 30 -n 30 -t 20" "-d 1209:0001 -f yuyv -s 640x480 -r 30 -n 10 -t 20" "-d 046d:0843 -f mjpeg -s 1280x720 -r 30 -n 10 -t 20"; do
-      rc=0
-      # shellcheck disable=SC2086
-      "$TESTS/stream_test.exe" $args >/dev/null 2>&1 || rc=$?
-      [ $rc = 0 ] || echo "rc=$rc ($i: $args)"
-    done
+# WIP: why do DirectShow and Media Foundation see no camera?
+camera_apis() {
+  ps "Get-Service FrameServer, FrameServerMonitor -ErrorAction SilentlyContinue | Format-Table -AutoSize Name, Status, StartType"
+  local c
+  for c in '{E5323777-F976-4f5b-9B55-B94699C46E44} VIDEO_CAMERA' '{65E8773D-8F56-11D0-A3B9-00A0C9223196} CAPTURE' '{6994AD05-93EF-11D0-A3CC-00A0C9223196} VIDEO'; do
+    echo "-- interfaces KSCATEGORY_${c#* }"
+    pnputil.exe /enum-interfaces /class "${c%% *}" | tr -d '\r' | grep -v '^Microsoft PnP Utility' | sed '/^$/d'
   done
-  echo "repeat done"
-fi
+  echo "-- Get-PnpDevice -Class Camera, Image"
+  ps "Get-PnpDevice -Class Camera, Image -ErrorAction SilentlyContinue | Format-Table -AutoSize Status, Class, FriendlyName, InstanceId"
+  echo "-- dshow"
+  ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1 | grep -v 'dummy: Immediate exit'
+  local cam
+  cam=$(ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1 | sed -n 's/.*"\(.*\)" (video).*/\1/p' | head -n1)
+  if [ -n "$cam" ]; then
+    echo "-- dshow capture: $cam"
+    ffmpeg -hide_banner -f dshow -list_options true -i video="$cam" 2>&1 | head -n 30
+    timeout 30 ffmpeg -hide_banner -f dshow -i video="$cam" -frames:v 10 -f null - 2>&1 | tail -n 8
+  fi
+  echo "-- Media Foundation"
+  timeout 60 "$WORK/mfenum.exe"
+}
+gcc -O1 -o "$WORK/mfenum.exe" "$ROOT/scripts/wip/mfenum.c" -lmfplat -lmf -lmfreadwrite -lmfuuid -lole32
+step "WIP: camera APIs, as the runner comes"
+camera_apis
+step "WIP: camera APIs, with Server-Media-Foundation and the Frame Server"
+ps "Install-WindowsFeature Server-Media-Foundation | Format-List; Set-Service FrameServer -StartupType Manual; Start-Service FrameServer; Get-Service FrameServer"
+camera_apis
+ps "Get-WinEvent -LogName 'Microsoft-Windows-Kernel-PnP/Configuration' -MaxEvents 400 -ErrorAction SilentlyContinue | Where-Object { \$_.Message -match 'VID_30C9' -and \$_.LevelDisplayName -ne 'Information' } | Select-Object -First 10 | Format-List TimeCreated, Id, Message"
 
 step "server log"
 grep -vE 'emuvc_uvc::function|SETUP\[(a1|21) ' "$WORK/usbip.log" | tail -n 40

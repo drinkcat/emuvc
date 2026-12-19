@@ -23,6 +23,7 @@ env:
 jobs:
   libuvc-mingw:
     name: libuvc suite, Windows (MinGW)
+    if: false # WIP: camera API probe only
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v7
@@ -82,6 +83,7 @@ jobs:
             mingw-w64-ucrt-x86_64-libjpeg-turbo
             mingw-w64-ucrt-x86_64-libusb
             mingw-w64-ucrt-x86_64-gdb
+            mingw-w64-ucrt-x86_64-ffmpeg
       - name: Build libuvc and the test programs
         shell: msys2 {0}
         env:
@@ -107,8 +109,6 @@ jobs:
           Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Debuggers' -Recurse -Filter cdb.exe -ErrorAction SilentlyContinue | Select-Object FullName
       - name: USB/IP test
         shell: msys2 {0}
-        env:
-          WINDOWS_USBIP_REPEAT: 30
         run: scripts/windows-usbip-test.sh
       - name: Crash dump analysis
         if: ${{ !cancelled() }}
