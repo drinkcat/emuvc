@@ -447,8 +447,11 @@ CHECK_RE='disconnected itself' run_case unplug-while-streaming robust EMUVC_LOG=
 # Open, stream, stop and close, 20 rounds in one context. libuvc stops its event thread when the last
 # device closes, and never resets kill_handler_thread: after a reopen the new event thread exits at once,
 # the streams get no data and uvc_stop_streaming() waits forever. The hang is the bug (BUG_CRASH).
-BUG="libuvc#227, #261: uvc_close() of the last device sets kill_handler_thread and nothing resets it, so after a reopen no events are handled: streams get no data, uvc_stop_streaming() hangs" BUG_CRASH=1 \
+BUG="libuvc#227, #261: uvc_close() of the last device sets kill_handler_thread and nothing resets it, so after a reopen no events are handled: streams get no data, uvc_stop_streaming() hangs (libuvc PR #370)" BUG_CRASH=1 \
   CHECK_RE='^RESULT mode=soak ' TEST_BIN=api_test run_case api-soak bug EMUVC_CONFIG="$CFG/synthetic-default.toml" $V -- soak
+# Two cameras on one context: closing the first must not stop the event thread while the second streams
+# (the other half of libuvc PR #370's test).
+CHECK_RE='^RESULT mode=pair ' TEST_BIN=api_test run_case api-pair pass EMUVC_CONFIG="$CFG/pair.toml" $V -- pair
 
 # Known libuvc bugs (bug): the expected behaviour, XFAIL until libuvc is fixed.
 run_api_bug() { # NAME [VAR=val ...]: all modes, strict

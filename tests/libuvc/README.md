@@ -70,7 +70,8 @@ Runs libuvc (built out of tree, never modified) against the emuvc libusb shim
 the active configuration and the bcdUVC libuvc parsed; with `-x` it leaves the device open for
 `uvc_exit()` to close; `absent`, not part of `all`, calls every typed
 control (getters and setters) of the units the device lacks, which must all fail; `soak`, not part of `all` either,
-opens, streams, stops and closes 20 times in one context; `stillbig`, explicit too, triggers a method 2
+opens, streams, stops and closes 20 times in one context; `pair`, explicit too, opens two cameras in one context and closes
+the first while the second streams, which must keep delivering frames (`configs/pair.toml`); `stillbig`, explicit too, triggers a method 2
 still larger than the video frames, which must arrive whole; `rate`, explicit too, polls for 3 s at the
 camera's rate with an instant consumer and allows 2% of libuvc's frames not handed over, on the real-time
 clock). It discovers

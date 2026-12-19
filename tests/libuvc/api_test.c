@@ -1682,6 +1682,42 @@ static void mode_soak(void) {
   expect(ok == rounds, "every round streams (%d of %d)", ok, rounds);
 }
 
+/* ================= pair ================= */
+/* Two cameras on one context (libuvc#227, PR #370): libuvc's event thread runs while any device is open,
+ * so closing one camera must leave it to the other. The second streams while the first closes, and must
+ * keep delivering frames afterwards. Needs two devices. Not part of `all`. */
+static void mode_pair(void) {
+  expect(open_device() == 0, "open the first camera");
+  if (!devh) return;
+  uvc_device_t *dev1 = dev; uvc_device_handle_t *devh1 = devh;
+  dev = NULL; devh = NULL;
+  opt_index++; /* the next matching device; main() closes it */
+  int second = open_device();
+  opt_index--;
+  expect(second == 0, "open the second camera");
+  const uvc_format_desc_t *f = devh ? uvc_get_format_descs(devh) : NULL;
+  const uvc_frame_desc_t *fr = f ? smallest_frame(f) : NULL;
+  uvc_stream_ctrl_t c;
+  int started = 0;
+  if (fr && ctrl_for(f, fr, default_interval(fr), &c) == UVC_SUCCESS) {
+    cb_frames = 0;
+    started = uvc_start_streaming(devh, &c, count_cb, NULL, 0) == UVC_SUCCESS;
+  }
+  expect(started, "the second camera streams");
+  if (started) {
+    for (int i = 0; i < 200 && cb_frames < 1; i++) usleep(5000);
+    expect(cb_frames >= 1, "frames before the first camera closes (%d)", cb_frames);
+  }
+  uvc_close(devh1);
+  uvc_unref_device(dev1);
+  if (!started) return;
+  cb_frames = 0;
+  for (int i = 0; i < 400 && cb_frames < 3; i++) usleep(5000);
+  printf("  frames after the first camera closed: %d\n", cb_frames);
+  expect(cb_frames >= 3, "the second camera still streams after the first one closed (%d)", cb_frames);
+  uvc_stop_streaming(devh);
+}
+
 /* ================= absent ================= */
 /* The typed controls of a unit the device doesn't have must fail, not dereference the missing unit
  * (libuvc#85). Not part of `all`: libuvc crashes on it. */
@@ -1778,6 +1814,7 @@ static const struct { const char *name; mode_fn fn; int not_in_all; } MODES[] = 
   {"negotiate", mode_negotiate, 0}, {"wrap", mode_wrap, 0}, {"open", mode_open, 0},
   {"absent", mode_absent, 1}, /* explicit only: it crashed libuvc until libuvc#368 (libuvc#85) */
   {"soak", mode_soak, 1},     /* explicit only: long */
+  {"pair", mode_pair, 1},     /* explicit only: needs two cameras */
   {"stillbig", mode_stillbig, 1}, /* explicit only: libuvc cuts such stills (libuvc#256) */
   {"rate", mode_rate, 1},         /* explicit only: needs the real-time clock */
   {"leftovers", mode_leftovers, 1}, /* explicit only: negotiate runs it too */
@@ -1785,7 +1822,7 @@ static const struct { const char *name; mode_fn fn; int not_in_all; } MODES[] = 
 };
 
 static void usage(void) {
-  fprintf(stderr, "usage: api_test [-d VID:PID] [-n INDEX] [-m STATUS_WAIT_MS] [-l] [-s] [-x] MODE...\n  modes: info controls convert poll still multi status async negotiate wrap open absent soak stillbig rate leftovers autoupdate all\n");
+  fprintf(stderr, "usage: api_test [-d VID:PID] [-n INDEX] [-m STATUS_WAIT_MS] [-l] [-s] [-x] MODE...\n  modes: info controls convert poll still multi status async negotiate wrap open absent soak pair stillbig rate leftovers autoupdate all\n");
 }
 
 int main(int argc, char **argv) {
