@@ -1,0 +1,8 @@
+# Two synthetic cameras (1209:0001, 1209:0003), for the api-pair case: libuvc's event thread must keep
+# running while either camera is open.
+[[device]]
+model = "synthetic"
+
+[[device]]
+model = "synthetic"
+synthetic = { product_id = 0x0003 }
