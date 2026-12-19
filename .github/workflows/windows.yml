@@ -98,4 +98,6 @@ jobs:
           if ($p.ExitCode -ne 0) { Get-Content usbip-install.log; exit 1 }
       - name: USB/IP test
         shell: msys2 {0}
+        env:
+          WINDOWS_USBIP_REPEAT: 15
         run: scripts/windows-usbip-test.sh
