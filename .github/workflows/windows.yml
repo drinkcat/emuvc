@@ -124,7 +124,9 @@ jobs:
         shell: msys2 {0}
         continue-on-error: true
         run: |
+          set +e
           T=target/libuvc-build/tests
+          LIBUSB_DEBUG=4 $T/stream_test --list 2>&1 | grep -vE 'libusb_(get|free)_' | head -250
           $T/stream_test --list
           $T/stream_test -d 1209:0001 -f yuyv -s 640x480 -r 30 -n 30 -t 20
           $T/stream_test -d 1209:0001 -f mjpeg -s 640x480 -r 30 -n 30 -t 20
@@ -137,7 +139,13 @@ jobs:
         run: |
           Get-WindowsFeature *Media* | Format-Table Name, InstallState
           Install-WindowsFeature Server-Media-Foundation | Format-List
+          Start-Service FrameServer -ErrorAction Continue
           Get-Service *FrameServer*, *camsvc* -ErrorAction SilentlyContinue | Format-Table Name, Status, StartType
+          # KSCATEGORY_VIDEO_CAMERA, KSCATEGORY_CAPTURE, KSCATEGORY_VIDEO
+          foreach ($c in '{e5323777-f976-4f5b-9b55-b94699c46e44}', '{65e8773d-8f56-11d0-a3b9-00a0c9223196}', '{6994ad05-93ef-11d0-a3cc-00a0c9223196}') {
+            "== $c"
+            pnputil /enum-interfaces /class $c
+          }
           choco install ffmpeg -y --no-progress | Select-Object -Last 1
           $env:PATH = [System.Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';' + $env:PATH
           ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1
