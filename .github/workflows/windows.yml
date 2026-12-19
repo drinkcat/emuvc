@@ -21,8 +21,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  LIBUVC_REPO: ${{ inputs.libuvc_repo || 'https://github.com/libuvc/libuvc' }}
-  LIBUVC_REF: ${{ inputs.libuvc_ref || 'master' }}
+  LIBUVC_REPO: ${{ inputs.libuvc_repo || 'https://github.com/drinkcat/libuvc' }} # WIP
+  LIBUVC_REF: ${{ inputs.libuvc_ref || 'windows' }} # WIP
 
 jobs:
   libuvc-mingw:
