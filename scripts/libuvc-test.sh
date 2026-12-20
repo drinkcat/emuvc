@@ -90,7 +90,7 @@ if [ $MACOS = 1 ]; then
   PRELOAD=(DYLD_LIBRARY_PATH="$OUT/emuvc-shim")
   # api_test's optional libuvc functions (its __attribute__((weak)) declarations): may be missing
   # from libuvc, resolved at run time. macOS's linker wants each one named.
-  WEAK=("-Wl,-U,_uvc_get_power_mode_bitmap" "-Wl,-U,_uvc_get_control_interface" "-Wl,-U,_uvc_get_stream_ctrl_frame_desc")
+  WEAK=("-Wl,-U,_uvc_get_power_mode_bitmap" "-Wl,-U,_uvc_get_control_interface" "-Wl,-U,_uvc_get_stream_ctrl_frame_desc" "-Wl,-U,_uvc_wrap_function")
 fi
 # shellcheck disable=SC2046,SC2086
 cc -g -O1 -Wall -Wextra ${LIBUVC_TEST_CFLAGS:-} -o "$OUT/stream_test" "$ROOT/tests/libuvc/stream_test.c" \
