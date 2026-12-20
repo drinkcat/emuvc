@@ -72,7 +72,8 @@ pub struct ControlSpec {
     /// GET_INFO capability bits (D0 GET, D1 SET, D3 autoupdate, D4 async).
     pub info: Option<u8>,
     /// Extension unit controls: GET_LEN. The control starts over as an opaque one of that
-    /// size (MIN all 0, MAX all 0xff), keeping its GET_INFO.
+    /// size (MIN all 0, MAX all 0xff, MSXU_CONTROL_METADATA aside: see
+    /// [`crate::control::extension`]), keeping its GET_INFO.
     pub len: Option<u16>,
     /// Extension unit controls: GET_MIN/MAX/RES/DEF answers; `[]` makes the request STALL.
     /// GET_DEF is also the value after a reset.
@@ -229,9 +230,9 @@ impl UvcFunction {
                         controls.insert((e.id, cs), c.unwrap_or_else(|| Control::raw(1)));
                     }
                 }
-                (EntityKind::Extension { .. }, _) => {
+                (EntityKind::Extension { guid, .. }, _) => {
                     for &cs in &e.controls {
-                        controls.insert((e.id, cs), Control::raw(4));
+                        controls.insert((e.id, cs), control::extension(guid, cs, 4));
                     }
                 }
                 (EntityKind::Selector, _) => {
@@ -297,6 +298,14 @@ impl UvcFunction {
         self.update_auto_links(false);
     }
 
+    /// The GUID of extension unit `unit`.
+    pub fn extension_guid(&self, unit: u8) -> Option<[u8; 16]> {
+        match self.vc.entity(unit).map(|e| &e.kind) {
+            Some(EntityKind::Extension { guid, .. }) => Some(*guid),
+            _ => None,
+        }
+    }
+
     /// Entity ids of the given kind (e.g. to find the processing unit).
     pub fn entities(&self, pred: impl Fn(&EntityKind) -> bool) -> Vec<u8> {
         self.vc
@@ -332,10 +341,8 @@ impl UvcFunction {
                 }
                 continue;
             }
-            let xu = matches!(
-                self.vc.entity(s.entity).map(|e| &e.kind),
-                Some(EntityKind::Extension { .. })
-            );
+            let guid = self.extension_guid(s.entity);
+            let xu = guid.is_some();
             let c = self
                 .controls
                 .get_mut(&(s.entity, s.selector))
@@ -354,8 +361,8 @@ impl UvcFunction {
                     "{what}: cur is for the power mode; def is the value after reset"
                 ));
             }
-            if let Some(len) = s.len {
-                *c = Control::raw(len).with_info(c.info);
+            if let (Some(len), Some(guid)) = (s.len, guid) {
+                *c = control::extension(&guid, s.selector, len).with_info(c.info);
             }
             let len = c.len as usize;
             for (field, v) in [

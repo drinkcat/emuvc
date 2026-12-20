@@ -22,7 +22,7 @@ libuvc's DLL there and the shim as `libusb-1.0.dll`. `emuvc run` does the same w
 - The script's temporary file must not be `$TMP`: MSYS2 exports it, and the programs' temporary
   directory would be a file.
 
-## USB/IP: Windows' own drivers and the real libusb
+## USB/IP: Windows' own drivers, its camera APIs and the real libusb
 
 `scripts/windows-usbip-test.sh` (MSYS2 shell, administrator) serves three cameras with `emuvc
 usbip`, attaches them with [usbip-win2](https://github.com/vadimgrn/usbip-win2), and checks:
@@ -30,7 +30,11 @@ usbip`, attaches them with [usbip-win2](https://github.com/vadimgrn/usbip-win2),
 - enumeration by Windows: the composite driver (usbccgp) on each device, usbvideo on the
   Luxvisions RGB and IR functions, WinUSB on the functions of the `winusb = true` devices;
 - libuvc through the real libusb (MSYS2's, WinUSB backend): listing, isochronous YUYV and MJPEG
-  streams, controls, `api_test`.
+  streams, controls, `api_test`;
+- Windows' camera APIs on the Luxvisions, through usbvideo, frames checked with `emuvc
+  check-frames`: DirectShow (ffmpeg's `dshow`) in YUYV and MJPEG, Media Foundation
+  (`tests/windows/mf_capture.c`, through the Windows Camera Frame Server) in YUY2 and, from the
+  IR function, L8.
 
 usbip-win2's release drivers are signed: its installer runs silently (`/VERYSILENT`) on a CI
 runner, without test signing and without the reboot it asks for. Things learnt on the way:
@@ -46,8 +50,15 @@ runner, without test signing and without the reboot it asks for. Things learnt o
   UsbDk), never through usbvideo. `winusb = true` gives a device MS OS 2.0 descriptors binding
   WinUSB to its video functions, with a DeviceInterfaceGUID libusb finds, and no INF to install.
   Windows remembers a VID:PID's MS OS descriptors until reboot: one device per VID:PID.
-- DirectShow and Media Foundation found no camera on Windows Server, even with the
-  Server-Media-Foundation feature installed and the Frame Server running, though usbvideo binds
-  and its interfaces are enabled. Not tested, so far.
+- **Camera access.** Windows lists the cameras to desktop programs, but denies them access
+  (Media Foundation: 0x80070005; DirectShow: an I/O error) when the user's camera consent is
+  Deny, as it is for the runner's user: the script sets it to Allow (`ConsentStore\webcam`,
+  `NonPackaged`). The Server-Media-Foundation feature is not needed.
+- **Microsoft's extension unit (MSXU).** The Frame Server reads GET_MAX of
+  MSXU_CONTROL_METADATA, the metadata buffer size in KB, and enables that much with SET_CUR.
+  An opaque control's GET_MAX is all 0xff: with 4 TB of metadata the stream never starts for
+  Media Foundation (the Frame Server's watchdog logs MF_E_VIDEO_DEVICE_LOCKED), while DirectShow,
+  without the Frame Server, works. GET_MAX 0 hangs the same way. 4 KB works, though emuvc sends
+  no Microsoft-format metadata (`emuvc_uvc::control::extension`).
 - A crash of `stream_test.exe` or `api_test.exe` leaves a dump (Windows Error Reporting), which
   CI analyses with `cdb` and uploads with the programs.

@@ -216,6 +216,7 @@ jobs:
             mingw-w64-ucrt-x86_64-libjpeg-turbo
             mingw-w64-ucrt-x86_64-libusb
             mingw-w64-ucrt-x86_64-gdb
+            mingw-w64-ucrt-x86_64-ffmpeg
       - name: Build libuvc and the test programs (runs no case)
         shell: msys2 {0}
         env:
