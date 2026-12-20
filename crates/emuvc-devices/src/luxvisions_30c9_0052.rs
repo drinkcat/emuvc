@@ -7,7 +7,7 @@
 use emuvc_usb::desc::ConfigView;
 use emuvc_usb::{CompositeDevice, Descriptors, Speed};
 use emuvc_uvc::UvcFunction;
-use emuvc_uvc::control::{Control, region_of_interest};
+use emuvc_uvc::control::{Control, extension, region_of_interest};
 use emuvc_uvc::topology::{find_video_control_interfaces, parse_function};
 
 use crate::config::DeviceConfig;
@@ -446,9 +446,11 @@ fn privacy() -> Control {
 }
 
 /// Extension unit controls: (unit, selector, GET_LEN, GET_INFO) as reported by the device.
+/// Extension unit controls: (unit, selector, length, GET_INFO), as measured on the real camera.
 fn xu_controls(uvc: &mut UvcFunction, table: &[(u8, u8, u16, u8)]) {
     for &(unit, sel, len, info) in table {
-        uvc.set_control(unit, sel, Control::raw(len).with_info(info));
+        let guid = uvc.extension_guid(unit).expect("an extension unit");
+        uvc.set_control(unit, sel, extension(&guid, sel, len).with_info(info));
     }
 }
 
