@@ -40,6 +40,8 @@ dmesg lines are always printed. A run of `true` takes well under a second.
 lsusb, V4L2 capture through uvcvideo (frames checked with `emuvc
 check-frames`), and libuvc's `stream_test` through the real libusb (allowing two skipped
 frames: over USB/IP frames can arrive in bursts, and libuvc then skips all but the newest).
+After libuvc closes the camera, uvcvideo must have its interfaces back (libuvc reattaches the kernel
+driver it detached) and capture through V4L2 again.
 It then serves configurations whose libuvc cases say uvcvideo copes (`tests/libuvc/configs`: a camera
 that needs SET_INTERFACE first, zero format/frame indexes, a huge dwMaxPayloadTransferSize, a composite
 input terminal, bcdUVC 0x0101, the iSight, vendor-class QuickCams, ERR on one payload with
