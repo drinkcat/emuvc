@@ -34,6 +34,8 @@ static int opt_short; /* -s: every control reply is short, so every typed contro
 extern uvc_error_t uvc_get_power_mode_bitmap(uvc_device_handle_t *devh, uint8_t *bitmap,
                                              enum uvc_req_code req_code) __attribute__((weak));
 extern int uvc_get_control_interface(uvc_device_t *dev) __attribute__((weak));
+extern uvc_error_t uvc_wrap_function(int sys_dev, uvc_context_t *context, int ctrl_if,
+                                     uvc_device_handle_t **devh) __attribute__((weak));
 static int must_fail; /* absent mode: the typed controls of a unit the device lacks must fail */
 static const char *cur_mode = "";
 
@@ -1726,6 +1728,33 @@ static void mode_pair(void) {
 static volatile int stereo_frames[2];
 static void stereo_cb(uvc_frame_t *f, void *p) { if (f && f->data_bytes) stereo_frames[(int)(intptr_t)p]++; }
 
+/* Stream from both handles at once: each must deliver frames. */
+static void stream_both(uvc_device_handle_t *h[2], const char *what) {
+  int started[2] = {0, 0};
+  for (int i = 0; i < 2; i++) {
+    if (!h[i]) continue;
+    /* The reporter's mode: the smallest MJPEG frame (640x480), else the first format's smallest. */
+    const uvc_format_desc_t *f = uvc_get_format_descs(h[i]), *use = f;
+    for (; f; f = f->next) if (f->bDescriptorSubtype == UVC_VS_FORMAT_MJPEG) { use = f; break; }
+    const uvc_frame_desc_t *fr = use ? smallest_frame(use) : NULL;
+    uvc_stream_ctrl_t c;
+    devh = h[i]; /* ctrl_for() negotiates on devh */
+    int ok = fr && ctrl_for(use, fr, default_interval(fr), &c) == UVC_SUCCESS;
+    devh = NULL;
+    stereo_frames[i] = 0;
+    started[i] = ok && uvc_start_streaming(h[i], &c, stereo_cb, (void *)(intptr_t)i, 0) == UVC_SUCCESS;
+    expect(started[i], "%s function %d streams", what, i);
+  }
+  if (started[0] && started[1]) {
+    for (int i = 0; i < 400 && (stereo_frames[0] < 5 || stereo_frames[1] < 5); i++) usleep(5000);
+    printf("  %s frames: %d, %d\n", what, stereo_frames[0], stereo_frames[1]);
+    expect(stereo_frames[0] >= 5 && stereo_frames[1] >= 5, "%s: both functions deliver frames at once (%d, %d)",
+           what, stereo_frames[0], stereo_frames[1]);
+  }
+  for (int i = 0; i < 2; i++)
+    if (started[i]) uvc_stop_streaming(h[i]);
+}
+
 static void mode_stereo(void) {
   uvc_device_t *d[2] = {NULL, NULL};
   uvc_device_handle_t *h[2] = {NULL, NULL};
@@ -1748,37 +1777,35 @@ static void mode_stereo(void) {
     expect(a >= 0 && b >= 0 && a != b, "the entries name different VideoControl interfaces (%d, %d)", a, b);
   }
   for (int i = 0; i < n; i++) expect(uvc_open(d[i], &h[i]) == UVC_SUCCESS, "open function %d", i);
+  int ifs[2] = {-1, -1};
   if (h[0] && h[1]) {
-    int a = h[0]->info->ctrl_if.bInterfaceNumber, b = h[1]->info->ctrl_if.bInterfaceNumber;
-    printf("  VideoControl interfaces: %d, %d\n", a, b);
-    expect(a != b, "each handle has its own VideoControl interface (%d, %d)", a, b);
+    ifs[0] = h[0]->info->ctrl_if.bInterfaceNumber;
+    ifs[1] = h[1]->info->ctrl_if.bInterfaceNumber;
+    printf("  VideoControl interfaces: %d, %d\n", ifs[0], ifs[1]);
+    expect(ifs[0] != ifs[1], "each handle has its own VideoControl interface (%d, %d)", ifs[0], ifs[1]);
   }
-  int started[2] = {0, 0};
+  stream_both(h, "opened");
   for (int i = 0; i < 2; i++) {
-    if (!h[i]) continue;
-    /* The reporter's mode: the smallest MJPEG frame (640x480), else the first format's smallest. */
-    const uvc_format_desc_t *f = uvc_get_format_descs(h[i]), *use = f;
-    for (; f; f = f->next) if (f->bDescriptorSubtype == UVC_VS_FORMAT_MJPEG) { use = f; break; }
-    const uvc_frame_desc_t *fr = use ? smallest_frame(use) : NULL;
-    uvc_stream_ctrl_t c;
-    devh = h[i]; /* ctrl_for() negotiates on devh */
-    int ok = fr && ctrl_for(use, fr, default_interval(fr), &c) == UVC_SUCCESS;
-    devh = NULL;
-    stereo_frames[i] = 0;
-    started[i] = ok && uvc_start_streaming(h[i], &c, stereo_cb, (void *)(intptr_t)i, 0) == UVC_SUCCESS;
-    expect(started[i], "function %d streams", i);
-  }
-  if (started[0] && started[1]) {
-    for (int i = 0; i < 400 && (stereo_frames[0] < 5 || stereo_frames[1] < 5); i++) usleep(5000);
-    printf("  frames: %d, %d\n", stereo_frames[0], stereo_frames[1]);
-    expect(stereo_frames[0] >= 5 && stereo_frames[1] >= 5, "both functions deliver frames at once (%d, %d)",
-           stereo_frames[0], stereo_frames[1]);
-  }
-  for (int i = 0; i < 2; i++) {
-    if (started[i]) uvc_stop_streaming(h[i]);
     if (h[i]) uvc_close(h[i]);
     if (d[i]) uvc_unref_device(d[i]);
   }
+#if LIBUSB_API_VERSION >= 0x01000107
+  /* uvc_wrap_function(): each function by its VideoControl interface, both wrapped at once (the shim wraps
+   * the emulated camera whatever the descriptor). */
+  if (uvc_wrap_function && ifs[0] >= 0 && ifs[0] != ifs[1]) {
+    int fd = open("/dev/null", O_RDWR);
+    uvc_device_handle_t *w[2] = {NULL, NULL};
+    for (int i = 0; i < 2; i++) {
+      expect(uvc_wrap_function(fd, ctx, ifs[i], &w[i]) == UVC_SUCCESS, "wrap function %d (interface %d)", i, ifs[i]);
+      if (w[i]) expect(w[i]->info->ctrl_if.bInterfaceNumber == ifs[i], "wrapped function %d has VideoControl interface %d (%d)",
+                       i, ifs[i], w[i]->info->ctrl_if.bInterfaceNumber);
+    }
+    if (w[0] && w[1]) stream_both(w, "wrapped");
+    for (int i = 0; i < 2; i++)
+      if (w[i]) uvc_close(w[i]);
+    if (fd >= 0) close(fd);
+  }
+#endif
 }
 
 /* ================= absent ================= */
@@ -1858,6 +1885,13 @@ static void mode_wrap(void) {
       if (g) uvc_free_frame(g);
     }
     uvc_close(wh); devh = NULL;
+  }
+  /* a function the device doesn't have: no VideoControl interface 0xfe */
+  if (uvc_wrap_function && fd >= 0) {
+    uvc_device_handle_t *none = NULL;
+    e = uvc_wrap_function(fd, ctx, 0xfe, &none);
+    expect(e != UVC_SUCCESS, "wrap VideoControl interface 0xfe fails (%s)", uvc_strerror(e));
+    if (e == UVC_SUCCESS && none) uvc_close(none);
   }
   if (fd >= 0) close(fd);
   /* wrapping nothing sensible */
