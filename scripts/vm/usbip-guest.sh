@@ -60,7 +60,7 @@ check test "$kernel" = "$shim"
 # lsusb:DUMP...) on the next port and attaches it; $dev is its first new video device whose name matches
 # PATTERN (the capture one: metadata devices come after it), $srv the server's PID (killing it detaches the
 # device and frees the vhci port). The server logs to /tmp/usbip-NAME.log (NAME: CONFIG, or the spec's base
-# name).
+# name). PATTERN - expects no video device: serve returns once the camera is attached.
 port=3250
 serve() {
   cfg=$1 pat=$2
@@ -77,6 +77,7 @@ serve() {
   done
   port=$((port + 1))
   dev=
+  [ "$pat" = - ] && return 0
   for i in $(seq 100); do
     for n in $(ls /sys/class/video4linux | sort -V); do
       echo "$before" | grep -qx "$n" && continue
@@ -217,6 +218,16 @@ unserve
 # Bulk streaming through uvcvideo, whose URBs (16 KiB) are smaller than the payloads (32 KiB).
 yuyv synthetic-bulk-hs Synthetic 1209:0001
 yuyv desc-cs-after-endpoint Synthetic 1209:0001  # VS descriptors after the bulk endpoint (Ecamm Pico iMage)
+# The same after a SuperSpeed endpoint and its companion (libuvc: api-desc-cs-after-endpoint-ss): the kernel
+# hands the companion over first in the endpoint's extra bytes, so uvcvideo finds no VS descriptors and
+# refuses the camera. libuvc, which skips the companion (its bMaxBurst, 15, is no VS subtype), streams it.
+step "uvcvideo refuses, libuvc streams: desc-cs-after-endpoint-ss"
+refused0=$(dmesg | grep -c "No streaming interface found")
+serve desc-cs-after-endpoint-ss -
+check sh -c "for i in \$(seq 100); do [ \$(dmesg | grep -c 'No streaming interface found') -gt $refused0 ] && exit 0; sleep 0.1; done; exit 1"
+dmesg | grep -i "uvcvideo" | tail -n 2
+libuvc_stream 1209:0001 -f yuyv -s 640x480 -r 30 -n 30 -t 20 --max-gaps 2
+unserve
 # The same on a real camera, from its lsusb -v dump (libuvc#371; libuvc: api-uvlook-mini).
 step "camera: uvlook mini"
 serve "lsusb:$ROOT/tests/fixtures/lsusb/issues/371-13d3_784b.txt" uvlook
