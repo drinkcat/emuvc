@@ -61,6 +61,8 @@ Runs libuvc (built out of tree, never modified) against the emuvc libusb shim
   PTS/SCR clock wrap, drift, jitter and step back. libuvc parses PTS/SCR without using them, and
   uvcvideo's hardware timestamps can't be checked over USB/IP: with `hwtimestamps=1`, even a
   well-behaved clock yields backwards buffer timestamps there.
+  `probe-clock-frequency.toml` makes the probe's dwClockFrequency (UVC 1.1+, the clock of those timestamps)
+  differ from the VC header's: `negotiate` expects libuvc's to be the probe's whenever the probe carries one.
 
 ## API coverage (`api_test.c`) and `scripts/libuvc-coverage.sh`
 

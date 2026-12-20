@@ -1578,6 +1578,23 @@ static void mode_negotiate(void) {
       r = libusb_control_transfer(devh->usb_devh, 0xa1, UVC_GET_LEN, UVC_VS_PROBE_CONTROL << 8, c.bInterfaceNumber, b, 2, 0);
       int plen = b[0] | b[1] << 8;
       expect(r == 2 && (plen == 26 || plen == 34 || plen == 48), "probe GET_LEN is a probe length (%d bytes, %d)", r, plen);
+      /* dwClockFrequency: a probe that carries it (UVC 1.1+) gives the clock of the stream's payload
+       * header timestamps, which wins over the VC header's; a 26-byte (UVC 1.0) probe has none, and the
+       * VC header's applies (configs/probe-clock-frequency.toml makes the two differ). */
+      {
+        uint8_t pb[48] = {0};
+        uint16_t want = devh->info->ctrl_if.bcdUVC < 0x0110 ? 26 : devh->info->ctrl_if.bcdUVC < 0x0150 ? 34 : 48;
+        int pr = libusb_control_transfer(devh->usb_devh, 0xa1, UVC_GET_CUR, UVC_VS_PROBE_CONTROL << 8, c.bInterfaceNumber,
+                                         pb, want, 0);
+        uint32_t hdr = devh->info->ctrl_if.dwClockFrequency;
+        uint32_t dev = (uint32_t)pb[26] | (uint32_t)pb[27] << 8 | (uint32_t)pb[28] << 16 | (uint32_t)pb[29] << 24;
+        if (want == 26)
+          expect(c.dwClockFrequency == hdr, "dwClockFrequency %u is the VC header's %u (26-byte probe)", c.dwClockFrequency, hdr);
+        else if (pr >= 30)
+          expect(c.dwClockFrequency == dev, "dwClockFrequency %u is the probe's %u (VC header %u)", c.dwClockFrequency, dev, hdr);
+        else /* a probe reply too short to carry it: no rule, report what libuvc made of it */
+          printf("  dwClockFrequency %u from a %d-byte probe reply (VC header %u)\n", c.dwClockFrequency, pr, hdr);
+      }
       static const enum uvc_req_code RQ[] = {UVC_GET_MIN, UVC_GET_MAX, UVC_GET_DEF, UVC_GET_RES};
       static const char *const RN[] = {"GET_MIN", "GET_MAX", "GET_DEF", "GET_RES"};
       uvc_stream_ctrl_t q[4];
@@ -1604,7 +1621,7 @@ static void mode_negotiate(void) {
     soft(uvc_probe_stream_ctrl(devh, &p));
     /* a stream opened with a ctrl for another interface */
     uvc_stream_ctrl_t q = c; q.bInterfaceNumber ^= 0x40;
-    uvc_stream_handle_t *s;
+    uvc_stream_handle_t *s = NULL;
     expect(uvc_stream_open_ctrl(devh, &s, &q) == UVC_ERROR_INVALID_PARAM, "open with foreign interface rejected");
     /* start with a ctrl naming a nonexistent frame: refused */
     q = c; q.bFrameIndex = 0xee;
@@ -1614,7 +1631,8 @@ static void mode_negotiate(void) {
     } else n_soft++;
     check_leftovers(f, fr);
     uvc_print_stream_ctrl(&c, NULL);
-    /* commit + stream with the negotiated one */
+    /* commit + stream with the negotiated one (a failed open leaves s alone: no stale handle) */
+    s = NULL;
     expect(uvc_stream_open_ctrl(devh, &s, &c) == UVC_SUCCESS, "open negotiated");
     if (s) uvc_stream_close(s);
   }
