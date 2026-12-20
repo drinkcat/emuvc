@@ -155,7 +155,8 @@ run_case virtual-clock pass $D $V -- -f mjpeg -s 640x480 -r 30 -n 300 -t 9
 # yet. Those must count as skipped, not as gaps (which stay at 0 allowed).
 CHECK_RE='skipped=[1-9]' run_case slow-callback pass $D -- -f mjpeg -s 640x480 -r 30 -n 20 -t 15 --cb-sleep 70
 run_case controls pass $D -- --controls
-CHECK_RE='devices: 2' run_case two-devices pass EMUVC_DEVICE=luxvisions-30c9-0052,luxvisions-30c9-0052 -- --list
+# Two Luxvisions cameras: 2 entries, or 4 when libuvc lists each video function (RGB and IR, libuvc#375).
+CHECK_RE='devices: [24]$' run_case two-devices pass EMUVC_DEVICE=luxvisions-30c9-0052,luxvisions-30c9-0052 -- --list
 # Logitech C930e (046d:0843): libuvc only parses configuration index 0, the UVC 1.0 one here; the
 # UVC 1.5 configuration (encoding unit, H.264) must not get in the way.
 C930E=EMUVC_DEVICE=logitech-046d-0843
@@ -298,6 +299,13 @@ BUG="UVC cameras with vendor-specific interface classes (QuickCam 046d:08c1-08c7
 # libuvc lists the camera once and only ever uses its first function.
 BUG="libuvc uses a camera's first video function only: the Luxvisions IR function and the second camera of stereo devices (libuvc#170, #265, #241, #302) are out of reach" \
   CHECK_RE='devices=2 ' TEST_BIN=api_test run_case api-second-function bug $D $V -- open
+# Both functions of a stereo camera open and streaming at once, each from its own interfaces: the camera of
+# libuvc#302 from the reporter's lsusb -v (0001:c002, a Linux UVC gadget: two UVC 1.1 functions "l1" and
+# "r2", without status endpoints, then an ADB interface). Its reporter ran a libuvc client per camera: both
+# opened the first function, the second got Busy. (Not the Luxvisions: libuvc can't stream its IR format.)
+BUG="libuvc#302: the second camera of a stereo camera is out of reach (libuvc uses the first video function only)" \
+  CHECK_RE='^RESULT mode=stereo ' TEST_BIN=api_test run_case api-issue-302-stereo bug \
+  EMUVC_DEVICE="lsusb:$ROOT/tests/fixtures/lsusb/issues/302-0001_c002.txt" $V -- -d 0001:c002 stereo
 # A VC header that lists no streaming interface (libuvc#172, #195, #71): the camera must still open (its
 # controls work); see api-desc-vc-no-streaming/* below for the other modes.
 CHECK_RE='open=0 ' TEST_BIN=api_test run_case api-desc-vc-no-streaming pass EMUVC_CONFIG="$CFG/desc-vc-no-streaming.toml" $V -- open
