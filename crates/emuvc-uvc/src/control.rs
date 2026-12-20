@@ -414,6 +414,32 @@ pub fn digital_window(width: u16, height: u16) -> Control {
     .with_info(INFO_GET | INFO_SET | INFO_AUTOUPDATE)
 }
 
+/// GUID of Microsoft's extension unit (MSXU, "Microsoft extensions to USB Video Class"),
+/// {0F3F95DC-2632-4C4E-92C9-A04782F43BC8}, as sent.
+pub const MSXU_GUID: [u8; 16] = [
+    0xdc, 0x95, 0x3f, 0x0f, 0x32, 0x26, 0x4e, 0x4c, 0x92, 0xc9, 0xa0, 0x47, 0x82, 0xf4, 0x3b, 0xc8,
+];
+/// MSXU_CONTROL_METADATA: the size of the metadata buffer, in KB. GET_MAX tells what the device
+/// can fill, SET_CUR enables metadata (0: none).
+pub const MSXU_CONTROL_METADATA: u8 = 0x09;
+
+/// The metadata buffer MSXU_CONTROL_METADATA offers, in KB.
+pub const MSXU_METADATA_KB: u32 = 4;
+
+/// An extension unit control of `len` bytes: opaque, as [`Control::raw`], except the ones whose
+/// meaning is known:
+/// - MSXU_CONTROL_METADATA: [`MSXU_METADATA_KB`] at most. Windows (the Frame Server) enables
+///   the GET_MAX it reads, and Media Foundation gets no frame with 0xffffffff KB (4 TB), nor
+///   with 0. A few KB work, though emuvc sends no Microsoft-format metadata: usbvideo fills the
+///   buffer itself, from the payload headers.
+pub fn extension(guid: &[u8; 16], selector: u8, len: u16) -> Control {
+    let mut c = Control::raw(len);
+    if *guid == MSXU_GUID && selector == MSXU_CONTROL_METADATA && len == 4 {
+        c.max = Some(MSXU_METADATA_KB.to_le_bytes().to_vec());
+    }
+    c
+}
+
 /// CT_REGION_OF_INTEREST for a sensor of the given size: top, left, bottom,
 /// right, bmAutoControls.
 pub fn region_of_interest(width: u16, height: u16) -> Control {
@@ -512,6 +538,23 @@ pub fn auto_links(unit: Unit) -> &'static [AutoLink] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn msxu_metadata_is_a_few_kb() {
+        assert_eq!(
+            MSXU_GUID,
+            crate::desc::guid("{0f3f95dc-2632-4c4e-92c9-a04782f43bc8}")
+        );
+        let c = extension(&MSXU_GUID, MSXU_CONTROL_METADATA, 4);
+        assert_eq!(c.max, Some(vec![4, 0, 0, 0]));
+        assert_eq!(c.def, Some(vec![0; 4]));
+        // Other MSXU controls, and the same selector of other units, stay opaque.
+        assert_eq!(extension(&MSXU_GUID, 2, 4).max, Some(vec![0xff; 4]));
+        assert_eq!(
+            extension(&[0; 16], MSXU_CONTROL_METADATA, 4).max,
+            Some(vec![0xff; 4])
+        );
+    }
 
     #[test]
     fn auto_step_turns_back() {
