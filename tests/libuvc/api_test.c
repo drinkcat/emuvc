@@ -1,6 +1,6 @@
 /* libuvc public API coverage client for emuvc. See README.md.
  *
- * usage: api_test [-d VID:PID] [-n INDEX] [-m MS] [-l] [-s] MODE...
+ * usage: api_test [-d VID:PID] [-n INDEX] [-m MS] [-l] [-s] [-w PATH] MODE...
  *   -l: lenient, failed expectations are counted as soft (fault-injection configs);
  *       crashes and hangs still fail
  *   MODE: info controls convert poll still multi status negotiate wrap all
@@ -29,6 +29,7 @@ extern void uvc_print_frameformats(uvc_device_handle_t *devh); /* exported, not 
 /* ---- bookkeeping ---- */
 static int n_ok, n_soft, n_fail;
 static int opt_vid, opt_pid, opt_index, opt_ms = 1000, opt_lenient, opt_leave_open;
+static const char *opt_wrap_path; /* -w: a device node, for wraptwice */
 static int opt_short; /* -s: every control reply is short, so every typed control must fail */
 /* Newer than some libuvc refs the suite can test (LIBUVC_REF): called only when present. */
 extern uvc_error_t uvc_get_power_mode_bitmap(uvc_device_handle_t *devh, uint8_t *bitmap,
@@ -1887,6 +1888,33 @@ static void mode_wrap(void) {
 #endif
 }
 
+/* ================= wraptwice ================= */
+/* uvc_wrap() twice on one descriptor of a real device node (-w PATH, through the kernel's usbfs): the
+ * second must be BUSY, not a second handle on the camera. usbfs grants a file descriptor a claim of an
+ * interface it holds already, and libusb makes a new libusb_device for each wrap, so only libuvc itself
+ * can refuse (libuvc#373). Prints "WRAPTWICE first=E second=E", libuvc error codes. */
+static void mode_wraptwice(void) {
+#if LIBUSB_API_VERSION >= 0x01000107
+  if (!opt_wrap_path) { expect(0, "wraptwice needs -w PATH"); return; }
+  int fd = open(opt_wrap_path, O_RDWR);
+  expect(fd >= 0, "open %s", opt_wrap_path);
+  if (fd < 0) return;
+  uvc_device_handle_t *a = NULL, *b = NULL;
+  uvc_error_t ea = uvc_wrap(fd, ctx, &a);
+  expect(ea == UVC_SUCCESS, "first uvc_wrap: %s", uvc_strerror(ea));
+  uvc_error_t eb = ea == UVC_SUCCESS ? uvc_wrap(fd, ctx, &b) : UVC_ERROR_OTHER;
+  printf("  second uvc_wrap: %s\n", uvc_strerror(eb));
+  printf("WRAPTWICE first=%d second=%d\n", ea, eb);
+  expect(ea != UVC_SUCCESS || eb == UVC_SUCCESS || eb == UVC_ERROR_BUSY,
+         "second uvc_wrap is BUSY (or, before libuvc#373, a second handle): %s", uvc_strerror(eb));
+  if (eb == UVC_SUCCESS && b) uvc_close(b);
+  if (ea == UVC_SUCCESS && a) uvc_close(a);
+  close(fd);
+#else
+  printf("  uvc_wrap not available\n");
+#endif
+}
+
 /* ================= main ================= */
 typedef void (*mode_fn)(void);
 static const struct { const char *name; mode_fn fn; int not_in_all; } MODES[] = {
@@ -1901,10 +1929,11 @@ static const struct { const char *name; mode_fn fn; int not_in_all; } MODES[] = 
   {"rate", mode_rate, 1},         /* explicit only: needs the real-time clock */
   {"leftovers", mode_leftovers, 1}, /* explicit only: negotiate runs it too */
   {"autoupdate", mode_autoupdate, 1}, /* explicit only: needs a camera whose auto modes move */
+  {"wraptwice", mode_wraptwice, 1}, /* explicit only: needs a real device node (-w) */
 };
 
 static void usage(void) {
-  fprintf(stderr, "usage: api_test [-d VID:PID] [-n INDEX] [-m STATUS_WAIT_MS] [-l] [-s] [-x] MODE...\n  modes: info controls convert poll still multi status async negotiate wrap open absent soak pair stereo stillbig rate leftovers autoupdate all\n");
+  fprintf(stderr, "usage: api_test [-d VID:PID] [-n INDEX] [-m STATUS_WAIT_MS] [-l] [-s] [-x] [-w PATH] MODE...\n  modes: info controls convert poll still multi status async negotiate wrap open absent soak pair stereo stillbig rate leftovers autoupdate wraptwice all\n");
 }
 
 int main(int argc, char **argv) {
@@ -1916,6 +1945,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "-l")) opt_lenient = 1;
     else if (!strcmp(argv[i], "-s")) opt_short = 1;
     else if (!strcmp(argv[i], "-x")) opt_leave_open = 1;
+    else if (!strcmp(argv[i], "-w") && i + 1 < argc) opt_wrap_path = argv[++i];
     else if (argv[i][0] != '-' && nm < 16) modes[nm++] = argv[i];
     else { usage(); return 2; }
   }

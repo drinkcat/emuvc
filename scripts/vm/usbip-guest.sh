@@ -5,6 +5,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 EMUVC="$ROOT/target/debug/emuvc"
 STREAM_TEST="$ROOT/target/libuvc-build/tests/stream_test"
+API_TEST="$ROOT/target/libuvc-build/tests/api_test"
 fail=0
 step() { echo; echo "== $*"; }
 check() {
@@ -90,6 +91,24 @@ if vid=$(lux_video); then
     --stream-mmap=4 --stream-count=30 --stream-to=/tmp/frames-after.yuyv
   check "$EMUVC" check-frames -f yuyv -s 640x480 /tmp/frames-after.yuyv
 fi
+
+# uvc_wrap() twice on one file descriptor (libuvc#373). usbfs grants a descriptor a claim of an interface it
+# holds already, and libusb makes a new device for each wrap: without libuvc's own check, the second wrap
+# succeeds and two handles drive the camera. A known libuvc bug until libuvc#373 is merged: reported, not
+# failed; BUSY passes; anything else fails.
+step "libuvc#373: uvc_wrap() twice on one file descriptor"
+for d in /sys/bus/usb/devices/*; do
+  [ "$(cat "$d/idVendor" 2>/dev/null):$(cat "$d/idProduct" 2>/dev/null)" = 30c9:0052 ] || continue
+  node=$(printf /dev/bus/usb/%03d/%03d "$(cat "$d/busnum")" "$(cat "$d/devnum")")
+done
+out=$(timeout 30 "$API_TEST" -w "$node" wraptwice 2>&1)
+echo "$out" | grep -E 'second uvc_wrap|^WRAPTWICE|^RESULT|FAIL'
+case $(echo "$out" | grep '^WRAPTWICE') in
+  "WRAPTWICE first=0 second=-6") echo "PASS: the second wrap is BUSY" ;;
+  "WRAPTWICE first=0 second=0") echo "XFAIL (libuvc#373): the second wrap gave a second handle" ;;
+  *) echo "FAIL: wraptwice on $node"; fail=1 ;;
+esac
+echo "$out" | grep -q '^RESULT mode=wraptwice .* fail=0$' || { echo "FAIL: api_test wraptwice"; fail=1; }
 
 # serve CONFIG|SPEC PATTERN: serves a configuration (tests/libuvc/configs/CONFIG.toml) or a device (a model,
 # lsusb:DUMP...) on the next port and attaches it; $dev is its first new video device whose name matches
