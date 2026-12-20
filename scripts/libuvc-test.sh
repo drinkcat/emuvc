@@ -69,13 +69,19 @@ cmake -S "$LIBUVC_SRC" -B "$BUILD" -DCMAKE_BUILD_TYPE=Debug ${LIBUVC_CMAKE_FLAGS
 cmake --build "$BUILD" -j"$(nproc)" >>"$ROOT/target/libuvc-build.log" 2>&1 \
   || { tail -20 "$ROOT/target/libuvc-build.log"; exit 2; }
 mkdir -p "$OUT"
+# Forks whose API differs (tests/libuvc/compat.h): pupil-labs/libuvc's uvc_open() takes should_detach_kernel_driver.
+COMPAT=()
+if grep -q 'should_detach_kernel_driver' "$LIBUVC_SRC/include/libuvc/libuvc.h"; then
+  COMPAT=(-DLIBUVC_PUPIL)
+  echo "libuvc: pupil-labs API (tests/libuvc/compat.h)"
+fi
 # shellcheck disable=SC2046,SC2086
-cc -g -O1 -Wall -Wextra ${LIBUVC_TEST_CFLAGS:-} -o "$OUT/stream_test" "$ROOT/tests/libuvc/stream_test.c" \
+cc -g -O1 -Wall -Wextra ${LIBUVC_TEST_CFLAGS:-} ${COMPAT[@]+"${COMPAT[@]}"} -o "$OUT/stream_test" "$ROOT/tests/libuvc/stream_test.c" \
   -I"$LIBUVC_SRC/include" -I"$BUILD/include" -L"$BUILD" -luvc -Wl,-rpath,"$BUILD" \
   $(pkg-config --cflags --libs libjpeg libusb-1.0) -lpthread
 # api_test uses libuvc internals (libuvc_internal.h) and libusb directly
 # shellcheck disable=SC2046,SC2086
-cc -g -O1 -Wall -Wextra ${LIBUVC_TEST_CFLAGS:-} -o "$OUT/api_test" "$ROOT/tests/libuvc/api_test.c" \
+cc -g -O1 -Wall -Wextra ${LIBUVC_TEST_CFLAGS:-} ${COMPAT[@]+"${COMPAT[@]}"} -o "$OUT/api_test" "$ROOT/tests/libuvc/api_test.c" \
   -I"$LIBUVC_SRC/include" -I"$BUILD/include" -L"$BUILD" -luvc -Wl,-rpath,"$BUILD" \
   $(pkg-config --cflags --libs libjpeg libusb-1.0) -lpthread
 

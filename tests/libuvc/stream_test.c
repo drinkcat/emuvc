@@ -1,6 +1,7 @@
 /* End-to-end libuvc test client for emuvc. See README.md. */
 #define _GNU_SOURCE
 #include <libuvc/libuvc.h>
+#include "compat.h"
 #include <jpeglib.h>
 #include <setjmp.h>
 #include <stdio.h>
@@ -152,11 +153,13 @@ static void cb(uvc_frame_t *f, void *arg) {
       S.prev = v; S.prev_seq = f->sequence; S.have_prev = 1; S.corrupt_since = 0;
       /* emuvc's payload header metadata (the bytes after PTS/SCR) starts with the frame index, so with
        * --check-meta the metadata libuvc gathers for a frame must start with that frame's stamp. */
+#ifndef LIBUVC_PUPIL /* no frame metadata there: meta=0 */
       if (f->metadata_bytes >= 4) {
         const uint8_t *m = f->metadata;
         S.meta++;
         if (check_meta && (m[0] | m[1] << 8 | m[2] << 16 | (uint32_t)m[3] << 24) != v) S.meta_bad++;
       }
+#endif
       S.frames++;
       if (S.frames >= S.target) { S.done = 1; pthread_cond_broadcast(&cv); }
     }

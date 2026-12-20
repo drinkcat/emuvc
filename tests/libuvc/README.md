@@ -9,6 +9,9 @@ Runs libuvc (built out of tree, never modified) against the emuvc libusb shim
   fetched last). `LIBUVC_REPO` / `LIBUVC_REF` select another repository or branch, tag or ref
   (e.g. `LIBUVC_REF=pull/336/head`); `LIBUVC_SRC=DIR` tests a local checkout as is.
   Needs cmake, a C compiler, libjpeg, libusb-1.0 headers.
+  `LIBUVC_REPO=https://github.com/pupil-labs/libuvc` also builds: `compat.h` adapts the clients to that fork's
+  API (extra arguments; no still images, frame metadata or MJPEG conversion, whose checks are left out).
+  Many cases fail there: the fork predates most of upstream's fixes.
 * Every case has one of three expected outcomes:
   * `pass`: must work. `FAIL` is a regression, in emuvc or in libuvc.
   * `robust`: a device too broken to work, or an injected fault. libuvc may fail, but only

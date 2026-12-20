@@ -15,6 +15,7 @@
 #include <libusb-1.0/libusb.h>
 #include <libuvc/libuvc.h>
 #include <libuvc/libuvc_internal.h>
+#include "compat.h"
 #include <jpeglib.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -236,8 +237,10 @@ static void mode_info(void) {
   expect(got == dev, "uvc_get_device");
   uvc_unref_device(got);
   expect(uvc_get_libusb_handle(devh) != NULL, "libusb handle");
+#ifndef LIBUVC_PUPIL
   printf("  spec version %04x\n", uvc_get_spec_version(devh));
   expect(uvc_get_spec_version(devh) >= 0x0100, "spec version plausible");
+#endif
 
   /* diagnostics */
   char *buf = NULL; size_t blen = 0;
@@ -287,10 +290,12 @@ static void mode_info(void) {
       else expect(fr->dwMinFrameInterval && fr->dwMaxFrameInterval >= fr->dwMinFrameInterval, "continuous interval range");
     }
     if (k != f->bNumFrameDescriptors) n_soft++; /* libuvc leaves bNumFrameDescriptors unset for some format types */
+#ifndef LIBUVC_PUPIL
     for (const uvc_still_frame_desc_t *sd = f->still_frame_desc; sd; sd = sd->next) {
       nstill++;
       for (const uvc_still_frame_res_t *r = sd->imageSizePatterns; r; r = r->next) printf("    still %ux%u idx=%u\n", r->wWidth, r->wHeight, r->bResolutionIndex);
     }
+#endif
   }
   expect(nfmt > 0 && nfr > 0, "formats and frames present");
   uint8_t bogus[16]; memset(bogus, 0xa5, 16);
@@ -300,7 +305,7 @@ static void mode_info(void) {
   /* ref counting */
   uvc_ref_device(dev); uvc_unref_device(dev);
 
-#if LIBUSB_API_VERSION >= 0x01000107
+#if LIBUSB_API_VERSION >= 0x01000107 && !defined(LIBUVC_PUPIL)
   uvc_device_handle_t *wh = NULL;
   uvc_error_t we = uvc_wrap(-1, ctx, &wh);
   expect(we != UVC_SUCCESS || wh == NULL || 1, "wrap");
@@ -850,8 +855,10 @@ static void convert_mjpeg(uvc_frame_t *in, const char *tag, int expect_ok) {
   uvc_frame_t *o = uvc_allocate_frame(0);
   uint32_t w = in->width, h = in->height; size_t px = (size_t)w * h;
   char what[64];
+  int r;
+#ifndef LIBUVC_PUPIL
   snprintf(what, sizeof what, "%s mjpeg2rgb", tag);
-  int r = uvc_mjpeg2rgb(in, o);
+  r = uvc_mjpeg2rgb(in, o);
   if (expect_ok) { expect(r == UVC_SUCCESS, "%s", what); if (!r) expect_frame(o, UVC_FRAME_FORMAT_RGB, w, h, px * 3, what); } else soft(r);
   snprintf(what, sizeof what, "%s mjpeg2bgr", tag);
   r = uvc_mjpeg2bgr(in, o);
@@ -859,6 +866,7 @@ static void convert_mjpeg(uvc_frame_t *in, const char *tag, int expect_ok) {
   snprintf(what, sizeof what, "%s mjpeg2gray", tag);
   r = uvc_mjpeg2gray(in, o);
   if (expect_ok) { expect(r == UVC_SUCCESS, "%s", what); if (!r) expect_frame(o, UVC_FRAME_FORMAT_GRAY8, w, h, px, what); } else soft(r);
+#endif
   snprintf(what, sizeof what, "%s any2rgb", tag);
   r = uvc_any2rgb(in, o);
   if (expect_ok) expect(r == UVC_SUCCESS, "%s", what); else soft(r);
@@ -881,6 +889,7 @@ static void mode_convert(void) {
   }
   uvc_frame_t *a = synth_mjpeg(64, 48, 0);
   convert_mjpeg(a, "synth mjpeg", 1);
+#ifndef LIBUVC_PUPIL
   /* wrong declared geometry: rejected, no overflow */
   a->width = 32; a->height = 24;
   { uvc_frame_t *o = uvc_allocate_frame(0); expect(uvc_mjpeg2rgb(a, o) != UVC_SUCCESS, "mjpeg size mismatch rejected");
@@ -898,6 +907,9 @@ static void mode_convert(void) {
     expect(uvc_mjpeg2rgb(y, o) == UVC_ERROR_INVALID_PARAM, "mjpeg2rgb on yuyv rejected");
     expect(uvc_mjpeg2bgr(y, o) == UVC_ERROR_INVALID_PARAM, "mjpeg2bgr on yuyv rejected");
     expect(uvc_mjpeg2gray(y, o) == UVC_ERROR_INVALID_PARAM, "mjpeg2gray on yuyv rejected");
+#else
+  { uvc_frame_t *o = uvc_allocate_frame(0), *y = synth_yuv(UVC_FRAME_FORMAT_YUYV, 8, 8);
+#endif
     y->frame_format = UVC_FRAME_FORMAT_NV12;
     expect(uvc_any2rgb(y, o) == UVC_ERROR_NOT_SUPPORTED, "any2rgb on NV12 unsupported");
     expect(uvc_any2bgr(y, o) == UVC_ERROR_NOT_SUPPORTED, "any2bgr on NV12 unsupported");
@@ -912,9 +924,13 @@ static void mode_convert(void) {
   /* duplicate frame incl. metadata, and the freeing helpers */
   { uvc_frame_t *s = uvc_allocate_frame(100), *d = uvc_allocate_frame(0);
     memset(s->data, 0xab, 100); s->width = 10; s->height = 10; s->sequence = 42;
+#ifndef LIBUVC_PUPIL
     s->metadata = malloc(16); s->metadata_bytes = 16; memset(s->metadata, 7, 16);
+#endif
     expect(uvc_duplicate_frame(s, d) == UVC_SUCCESS && d->data_bytes == 100 && d->sequence == 42 && !memcmp(s->data, d->data, 100), "duplicate");
+#ifndef LIBUVC_PUPIL
     expect(d->metadata_bytes == 16 && !memcmp(d->metadata, s->metadata, 16), "duplicate metadata");
+#endif
     expect(uvc_duplicate_frame(s, d) == UVC_SUCCESS, "duplicate onto filled frame");
     uvc_frame_t user = {0}; uint8_t tiny[4]; user.data = tiny; user.data_bytes = 4;
     expect(uvc_duplicate_frame(s, &user) == UVC_ERROR_NO_MEM, "duplicate into small caller buffer rejected");
@@ -978,7 +994,11 @@ static void mode_poll(void) {
     uvc_stream_ctrl_t bad = c; bad.bInterfaceNumber = 0xee;
     expect(uvc_stream_open_ctrl(devh, &s2, &bad) == UVC_ERROR_INVALID_PARAM, "open on bogus interface rejected");
     expect(uvc_stream_ctrl(s, &bad) == UVC_ERROR_INVALID_PARAM, "stream_ctrl on bogus interface rejected");
+#ifndef LIBUVC_PUPIL
     expect(uvc_stream_get_current_ctrl(s, &cur) == UVC_SUCCESS && cur.bFormatIndex == c.bFormatIndex, "get_current_ctrl");
+#else
+    (void)cur;
+#endif
     expect(uvc_stream_get_frame(s, &fp, 1000) == UVC_ERROR_INVALID_PARAM, "get_frame before start rejected");
     expect(uvc_stream_stop(s) != UVC_SUCCESS || 1, "stop when not running");
     expect(uvc_stream_start(s, NULL, NULL, 0) == UVC_SUCCESS, "start without callback");
@@ -1049,6 +1069,7 @@ static void mode_poll(void) {
   uvc_close(devh); devh = NULL;
 }
 
+#ifndef LIBUVC_PUPIL
 /* ================= still ================= */
 /* Method 2: after the trigger, one frame in the stream is the still image (2.4.2.4). libuvc
  * delivers it like a video frame, cut at the video dwMaxVideoFrameSize. So stream an
@@ -1196,6 +1217,13 @@ static void mode_stillbig(void) {
   }
   expect(0, "no format with a still image larger than a video frame");
 }
+#else /* LIBUVC_PUPIL: no still image API */
+static void mode_still(void) {
+  printf("  still capture: not in this libuvc\n");
+  printf("RESULT_EXTRA still_supported=0\n");
+}
+static void mode_stillbig(void) { expect(0, "still capture: not in this libuvc"); }
+#endif
 
 /* ================= multi ================= */
 static void mode_multi(void) {
@@ -1854,7 +1882,7 @@ static void mode_rate(void) {
 /* ================= wrap ================= */
 /* uvc_wrap() on a descriptor of a system device (the shim ignores the fd and wraps an emulated device). */
 static void mode_wrap(void) {
-#if LIBUSB_API_VERSION >= 0x01000107
+#if LIBUSB_API_VERSION >= 0x01000107 && !defined(LIBUVC_PUPIL)
   int fd = open("/dev/null", O_RDWR);
   uvc_device_handle_t *wh = NULL;
   uvc_error_t e = soft(uvc_wrap(fd, ctx, &wh));
