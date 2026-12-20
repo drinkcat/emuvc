@@ -33,6 +33,7 @@ static int opt_short; /* -s: every control reply is short, so every typed contro
 /* Newer than some libuvc refs the suite can test (LIBUVC_REF): called only when present. */
 extern uvc_error_t uvc_get_power_mode_bitmap(uvc_device_handle_t *devh, uint8_t *bitmap,
                                              enum uvc_req_code req_code) __attribute__((weak));
+extern int uvc_get_control_interface(uvc_device_t *dev) __attribute__((weak));
 static int must_fail; /* absent mode: the typed controls of a unit the device lacks must fail */
 static const char *cur_mode = "";
 
@@ -1718,6 +1719,68 @@ static void mode_pair(void) {
   uvc_stop_streaming(devh);
 }
 
+/* ================= stereo ================= */
+/* A camera with two video functions, each a VideoControl interface with its streaming interface (stereo
+ * cameras, libuvc#302; RGB + IR webcams): both must be listed (-d VID:PID matches the two), open at
+ * once, and stream at the same time, each from its own interface. Not part of `all`: needs such a camera. */
+static volatile int stereo_frames[2];
+static void stereo_cb(uvc_frame_t *f, void *p) { if (f && f->data_bytes) stereo_frames[(int)(intptr_t)p]++; }
+
+static void mode_stereo(void) {
+  uvc_device_t *d[2] = {NULL, NULL};
+  uvc_device_handle_t *h[2] = {NULL, NULL};
+  int n = 0;
+  uvc_device_t **list;
+  if (uvc_get_device_list(ctx, &list) == UVC_SUCCESS) {
+    for (int i = 0; list[i] && n < 2; i++) {
+      uvc_device_descriptor_t *dd;
+      if (uvc_get_device_descriptor(list[i], &dd)) continue;
+      int match = (!opt_vid || dd->idVendor == opt_vid) && (!opt_pid || dd->idProduct == opt_pid);
+      uvc_free_device_descriptor(dd);
+      if (match) { d[n] = list[i]; uvc_ref_device(d[n]); n++; }
+    }
+    uvc_free_device_list(list, 1);
+  }
+  printf("RESULT_EXTRA functions=%d\n", n);
+  expect(n == 2, "the camera is listed once per video function (%d)", n);
+  if (n == 2 && uvc_get_control_interface) {
+    int a = uvc_get_control_interface(d[0]), b = uvc_get_control_interface(d[1]);
+    expect(a >= 0 && b >= 0 && a != b, "the entries name different VideoControl interfaces (%d, %d)", a, b);
+  }
+  for (int i = 0; i < n; i++) expect(uvc_open(d[i], &h[i]) == UVC_SUCCESS, "open function %d", i);
+  if (h[0] && h[1]) {
+    int a = h[0]->info->ctrl_if.bInterfaceNumber, b = h[1]->info->ctrl_if.bInterfaceNumber;
+    printf("  VideoControl interfaces: %d, %d\n", a, b);
+    expect(a != b, "each handle has its own VideoControl interface (%d, %d)", a, b);
+  }
+  int started[2] = {0, 0};
+  for (int i = 0; i < 2; i++) {
+    if (!h[i]) continue;
+    /* The reporter's mode: the smallest MJPEG frame (640x480), else the first format's smallest. */
+    const uvc_format_desc_t *f = uvc_get_format_descs(h[i]), *use = f;
+    for (; f; f = f->next) if (f->bDescriptorSubtype == UVC_VS_FORMAT_MJPEG) { use = f; break; }
+    const uvc_frame_desc_t *fr = use ? smallest_frame(use) : NULL;
+    uvc_stream_ctrl_t c;
+    devh = h[i]; /* ctrl_for() negotiates on devh */
+    int ok = fr && ctrl_for(use, fr, default_interval(fr), &c) == UVC_SUCCESS;
+    devh = NULL;
+    stereo_frames[i] = 0;
+    started[i] = ok && uvc_start_streaming(h[i], &c, stereo_cb, (void *)(intptr_t)i, 0) == UVC_SUCCESS;
+    expect(started[i], "function %d streams", i);
+  }
+  if (started[0] && started[1]) {
+    for (int i = 0; i < 400 && (stereo_frames[0] < 5 || stereo_frames[1] < 5); i++) usleep(5000);
+    printf("  frames: %d, %d\n", stereo_frames[0], stereo_frames[1]);
+    expect(stereo_frames[0] >= 5 && stereo_frames[1] >= 5, "both functions deliver frames at once (%d, %d)",
+           stereo_frames[0], stereo_frames[1]);
+  }
+  for (int i = 0; i < 2; i++) {
+    if (started[i]) uvc_stop_streaming(h[i]);
+    if (h[i]) uvc_close(h[i]);
+    if (d[i]) uvc_unref_device(d[i]);
+  }
+}
+
 /* ================= absent ================= */
 /* The typed controls of a unit the device doesn't have must fail, not dereference the missing unit
  * (libuvc#85). Not part of `all`: libuvc crashes on it. */
@@ -1815,6 +1878,7 @@ static const struct { const char *name; mode_fn fn; int not_in_all; } MODES[] = 
   {"absent", mode_absent, 1}, /* explicit only: it crashed libuvc until libuvc#368 (libuvc#85) */
   {"soak", mode_soak, 1},     /* explicit only: long */
   {"pair", mode_pair, 1},     /* explicit only: needs two cameras */
+  {"stereo", mode_stereo, 1}, /* explicit only: needs a camera with two video functions */
   {"stillbig", mode_stillbig, 1}, /* explicit only: libuvc cuts such stills (libuvc#256) */
   {"rate", mode_rate, 1},         /* explicit only: needs the real-time clock */
   {"leftovers", mode_leftovers, 1}, /* explicit only: negotiate runs it too */
@@ -1822,7 +1886,7 @@ static const struct { const char *name; mode_fn fn; int not_in_all; } MODES[] = 
 };
 
 static void usage(void) {
-  fprintf(stderr, "usage: api_test [-d VID:PID] [-n INDEX] [-m STATUS_WAIT_MS] [-l] [-s] [-x] MODE...\n  modes: info controls convert poll still multi status async negotiate wrap open absent soak pair stillbig rate leftovers autoupdate all\n");
+  fprintf(stderr, "usage: api_test [-d VID:PID] [-n INDEX] [-m STATUS_WAIT_MS] [-l] [-s] [-x] MODE...\n  modes: info controls convert poll still multi status async negotiate wrap open absent soak pair stereo stillbig rate leftovers autoupdate all\n");
 }
 
 int main(int argc, char **argv) {

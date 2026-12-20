@@ -120,6 +120,18 @@ fn issue_dumps_parse_and_build() {
     );
 }
 
+/// The stereo camera of libuvc#302: two video functions (VC interfaces 0 and 2), each emulated, then an
+/// ADB interface the emulator leaves alone.
+#[test]
+fn stereo_camera_two_functions() {
+    let p = fixtures().join("lsusb/issues/302-0001_c002.txt");
+    check_camera(p.clone());
+    let d = &parse_file(&p).unwrap()[0];
+    let view = ConfigView::parse(&d.descriptors.configs[0]).unwrap();
+    assert_eq!(find_video_control_interfaces(&view), [0, 2]);
+    assert_eq!(view.interfaces.len(), 5);
+}
+
 /// The uvlook mini (libuvc PR #371): its class-specific VideoStreaming descriptors follow the bulk
 /// endpoint, and lsusb prints them as raw `INTERFACE CLASS:` lines. They must stay there.
 #[test]
