@@ -379,22 +379,33 @@ if [ -n "$meta" ] && [ -n "$dev" ]; then
 fi
 unserve
 
-disconnects() { dmesg | grep -c "USB disconnect"; }
+# kmark NAME: a line in the kernel log, for a check to read what the kernel logged after it. Counting lines
+# isn't enough: once the ring buffer is full, each new line pushes an old one out.
+kmark() { echo "emuvc: $1" >/dev/kmsg; }
+# unplugged NAME: the kernel logged a disconnect after kmark NAME (waits 5 s: v4l2-ctl can exit on the first
+# failed DQBUF before vhci-hcd reports the device gone).
+unplugged() {
+  for _ in $(seq 50); do
+    dmesg | sed -n "/emuvc: $1\$/,\$p" | grep -q "USB disconnect" && return 0
+    sleep 0.1
+  done
+  return 1
+}
 step "uvcvideo: unplugged while streaming"
-unplugs=$(disconnects)
+kmark unplug-uvcvideo
 serve unplug Synthetic
 [ -n "$dev" ] && check sh -c "timeout 30 v4l2-ctl -d $dev --set-fmt-video=width=640,height=480,pixelformat=YUYV \
   --stream-mmap=4 --stream-count=300 >/tmp/unplug.txt 2>&1; rc=\$?; tail -c 200 /tmp/unplug.txt; echo; \
   echo \"  v4l2-ctl: rc=\$rc\"; [ \$rc -ne 124 ]"
-check test "$(disconnects)" -gt "$unplugs"
+check unplugged unplug-uvcvideo
 grep -E "fault|disconnected" /tmp/usbip-unplug.log | tail -n 2
 unserve
 step "libuvc through the real libusb: unplugged while streaming"
-unplugs=$(disconnects)
+kmark unplug-libuvc
 serve unplug Synthetic
 check sh -c "timeout 30 $STREAM_TEST -d 1209:0002 -f yuyv -s 640x480 -r 30 -n 300 -t 10; rc=\$?; \
   echo \"  stream_test: rc=\$rc\"; [ \$rc -eq 1 ] || [ \$rc -eq 2 ]"
-check test "$(disconnects)" -gt "$unplugs"
+check unplugged unplug-libuvc
 grep -E "fault|disconnected" /tmp/usbip-unplug.log | tail -n 2
 unserve
 

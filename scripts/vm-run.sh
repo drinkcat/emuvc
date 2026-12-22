@@ -73,7 +73,7 @@ if [ $VERBOSE = 1 ]; then LOG="loglevel=7"; else LOG="quiet loglevel=0"; fi
 rc=
 QCMD=(timeout -s KILL "$TIMEOUT" qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m "$MEM"
     -kernel "$KERNEL" -initrd "$INITRD"
-    -append "console=ttyS0 panic=-1 rdinit=/init $LOG emuvc_script=$B64"
+    -append "console=ttyS0 panic=-1 rdinit=/init $LOG log_buf_len=4M emuvc_script=$B64"
     -display none -serial stdio -monitor none -no-reboot -nic none
     -virtfs "local,path=/,mount_tag=hostroot,security_model=none,readonly=on,id=hostroot")
 while IFS= read -r line; do
