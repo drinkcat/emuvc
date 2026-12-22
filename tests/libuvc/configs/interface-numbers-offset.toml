@@ -1,0 +1,8 @@
+# Synthetic camera whose interfaces are numbered from 2: VideoControl 2, VideoStreaming 3. Each
+# interface's number is not its position in the configuration (0 and 1), so a host has to look
+# interfaces up by bInterfaceNumber, for baInterfaceNr[], claims, SET_INTERFACE and every request's
+# wIndex. USB 2.0 9.6.5 wants numbers from 0, but a composite device whose other function comes first
+# shows the same gap (libuvc PR #381).
+[[device]]
+model = "synthetic"
+synthetic = { first_interface = 2 }

@@ -1,0 +1,6 @@
+# SuperSpeed isochronous camera with a method 3 still endpoint, listed before the video endpoint in
+# each alternate setting. Both have a SuperSpeed companion; the still bulk endpoint's has
+# wBytesPerInterval 0. A host must size packets from the video endpoint's companion (libuvc PR #381).
+[[device]]
+model = "synthetic"
+synthetic = { speed = "super", still = 3, still_endpoint_first = true }
