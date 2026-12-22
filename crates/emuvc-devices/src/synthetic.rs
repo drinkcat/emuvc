@@ -73,6 +73,13 @@ pub struct SyntheticConfig {
     pub extra_formats: bool,
     /// An isochronous alternate setting with wMaxPacketSize 0.
     pub zero_packet_alt: bool,
+    /// bInterfaceNumber of the VideoControl interface; the VideoStreaming ones follow it.
+    /// Above 0, the configuration's interface numbers don't start at 0, so a host that
+    /// takes a number for a position in its interface array finds the wrong interface.
+    pub first_interface: u8,
+    /// List the method 3 still image bulk endpoint before the video endpoint in each
+    /// isochronous alternate setting. On SuperSpeed both have a companion descriptor.
+    pub still_endpoint_first: bool,
 }
 
 impl Default for SyntheticConfig {
@@ -103,6 +110,8 @@ impl Default for SyntheticConfig {
             extension_units: 2,
             extra_formats: false,
             zero_packet_alt: false,
+            first_interface: 0,
+            still_endpoint_first: false,
         }
     }
 }
@@ -231,6 +240,12 @@ pub fn descriptors(cfg: &SyntheticConfig) -> Result<Descriptors, String> {
         }
     };
     let streams = cfg.streams.clamp(1, 4);
+    if cfg.first_interface as usize + streams as usize > 255 {
+        return Err(format!(
+            "synthetic: first_interface {} leaves no number for {streams} streaming interfaces",
+            cfg.first_interface
+        ));
+    }
     let ss = matches!(cfg.speed, Speed::Super | Speed::SuperPlus);
     let protocol = (bcd_uvc >= 0x0150) as u8;
     let formats: Vec<Fmt> = cfg
@@ -335,12 +350,12 @@ pub fn descriptors(cfg: &SyntheticConfig) -> Result<Descriptors, String> {
     let header = VcHeader {
         bcd_uvc,
         clock_frequency: 48_000_000,
-        streaming_interfaces: (1..=streams).collect(),
+        streaming_interfaces: (1..=streams).map(|s| cfg.first_interface + s).collect(),
     };
 
     let mut cfgb = ConfigBuilder::new(1).max_power(if ss { 112 } else { 250 });
     cfgb.iad(&IadDescriptor {
-        first_interface: 0,
+        first_interface: cfg.first_interface,
         interface_count: 1 + streams,
         function_class: CC_VIDEO,
         function_subclass: SC_VIDEO_INTERFACE_COLLECTION,
@@ -356,7 +371,12 @@ pub fn descriptors(cfg: &SyntheticConfig) -> Result<Descriptors, String> {
         protocol,
         i_interface: if subclass == SC_VIDEOCONTROL { 2 } else { 0 },
     };
-    cfgb.interface(&iface(0, 0, cfg.status_endpoint as u8, SC_VIDEOCONTROL));
+    cfgb.interface(&iface(
+        cfg.first_interface,
+        0,
+        cfg.status_endpoint as u8,
+        SC_VIDEOCONTROL,
+    ));
     cfgb.raw(&vc_block(&header, &entities));
     if cfg.status_endpoint {
         cfgb.endpoint(&EndpointDescriptor {
@@ -382,7 +402,7 @@ pub fn descriptors(cfg: &SyntheticConfig) -> Result<Descriptors, String> {
         _ => 64,
     };
     for s in 0..streams {
-        let number = 1 + s;
+        let number = cfg.first_interface + 1 + s;
         let ep = 0x81 + s;
         let still_ep = (cfg.still == 3).then_some(0x88 + s);
         let entries: Vec<VsFormatEntry> = formats
@@ -516,6 +536,9 @@ pub fn descriptors(cfg: &SyntheticConfig) -> Result<Descriptors, String> {
             }
             for (i, &(mps, burst, mult)) in alts.iter().enumerate() {
                 cfgb.interface(&iface(number, i as u8 + 1, 1 + n_still, SC_VIDEOSTREAMING));
+                if cfg.still_endpoint_first {
+                    still_endpoint(&mut cfgb);
+                }
                 cfgb.endpoint(&EndpointDescriptor {
                     address: ep,
                     attributes: 5,
@@ -527,7 +550,9 @@ pub fn descriptors(cfg: &SyntheticConfig) -> Result<Descriptors, String> {
                         .min(u16::MAX as u32) as u16;
                     cfgb.ss_companion(&ss_companion(burst, mult, bpi));
                 }
-                still_endpoint(&mut cfgb);
+                if !cfg.still_endpoint_first {
+                    still_endpoint(&mut cfgb);
+                }
             }
         }
     }

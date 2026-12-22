@@ -50,6 +50,9 @@ Runs libuvc (built out of tree, never modified) against the emuvc libusb shim
   reject each with `UVC_ERROR_INVALID_DEVICE`. Other `desc-*.toml` must work (an unknown format GUID,
   compression patterns, a vendor descriptor among the VC ones, bcdUVC 0x010a), or are known bugs
   (`desc-composite-input`, `desc-bcduvc-0101`: valid descriptors libuvc rejects).
+  `interface-numbers-offset.toml` numbers the synthetic camera's interfaces from 2, so no number is its
+  position in the configuration; `ss-still-endpoint-first.toml` lists a SuperSpeed camera's method 3 still
+  endpoint before the video one. Both are libuvc bugs until libuvc PR #381.
   `desc-cs-after-endpoint` puts the VS descriptors after the bulk endpoint, where uvcvideo finds them and
   libuvc does since libuvc#371. `api-uvlook-mini` streams the camera of libuvc#371 with that layout, from its
   `lsusb -v` dump (`tests/fixtures/lsusb/issues`).

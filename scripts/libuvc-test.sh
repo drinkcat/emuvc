@@ -198,6 +198,17 @@ run_case isight pass EMUVC_CONFIG="$CFG/isight.toml" -- -f yuyv -s 640x480 -r 30
 # libuvc #270: SuperSpeed isochronous alternate settings carry bursts (wBytesPerInterval above 1024):
 # libuvc must size them from the endpoint companion descriptor and pick the 4096-byte one.
 CHECK_RE='start streaming .* 4096 bytes/payload' run_case ss-burst pass EMUVC_CONFIG="$CFG/synthetic-iso-ss.toml" -- -f yuyv -s 640x480 -r 30 -n 30 -t 15
+# The same, with the method 3 still endpoint before the video endpoint in each alternate setting: the
+# still endpoint's companion (wBytesPerInterval 0) must not be taken for the video endpoint's.
+BUG="libuvc PR #381: uvc_stream_start() sizes packets from the first endpoint with a SuperSpeed companion, the still endpoint here: no altsetting has bandwidth" \
+  CHECK_RE='start streaming .* 4096 bytes/payload' run_case ss-still-endpoint-first bug EMUVC_CONFIG="$CFG/ss-still-endpoint-first.toml" -- \
+  -f yuyv -s 640x480 -r 30 -n 30 -t 15
+# Interfaces numbered from 2 (VideoControl 2, VideoStreaming 3): libuvc must use numbers, not positions,
+# to find, claim and address them. The stream, then every control (wIndex holds the VC interface number).
+BUG="libuvc PR #381: libuvc takes interface numbers for positions in the configuration (baInterfaceNr[], ctrl_if.bInterfaceNumber)" \
+  run_case interface-numbers-offset bug EMUVC_CONFIG="$CFG/interface-numbers-offset.toml" -- -f yuyv -s 640x480 -r 30 -n 30 -t 15
+BUG="libuvc PR #381: libuvc takes interface numbers for positions in the configuration (baInterfaceNr[], ctrl_if.bInterfaceNumber)" \
+  CHECK_RE='^RESULT mode=still ' TEST_BIN=api_test run_case api-interface-numbers-offset bug EMUVC_CONFIG="$CFG/interface-numbers-offset.toml" -- info controls still
 # usbfs's memory limit (the shim's usbfs_memory_mb, 16 MiB by default as on Linux): a submit past it fails with
 # ENOMEM. libuvc submits 100 transfers per stream, and when one fails, it streams on the ones before. Down to
 # 1 MiB, as when other usbfs users hold the rest (libuvc#204): 10 of its isochronous transfers fit (I/O
