@@ -70,6 +70,9 @@ pub fn build(cfg: &DeviceConfig) -> Result<Box<dyn UsbDevice>, String> {
     })?;
     let mut dev = (model.build)(cfg)?;
     dev.patch_configs(|c| patch::apply(c, &cfg.patches))?;
+    if cfg.winusb {
+        dev.use_winusb();
+    }
     Ok(if cfg.faults.is_empty() {
         Box::new(dev)
     } else {
