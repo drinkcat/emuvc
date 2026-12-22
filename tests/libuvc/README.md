@@ -48,8 +48,8 @@ Runs libuvc (built out of tree, never modified) against the emuvc libusb shim
   the device keeps working from its original descriptors. `desc-validation.toml` holds one synthetic
   camera per broken length, count or descriptor order (told apart by PID, cases `desc-*`): libuvc must
   reject each with `UVC_ERROR_INVALID_DEVICE`. Other `desc-*.toml` must work (an unknown format GUID,
-  compression patterns, a vendor descriptor among the VC ones, bcdUVC 0x010a), or are known bugs
-  (`desc-composite-input`, `desc-bcduvc-0101`: valid descriptors libuvc rejects).
+  compression patterns, a vendor descriptor among the VC ones, bcdUVC 0x010a, an 8-byte composite input
+  terminal since libuvc#380), or are known bugs (`desc-bcduvc-0101`: a valid descriptor libuvc rejects).
   `interface-numbers-offset.toml` numbers the synthetic camera's interfaces from 2, so no number is its
   position in the configuration; `ss-still-endpoint-first.toml` lists a SuperSpeed camera's method 3 still
   endpoint before the video one. Both are libuvc bugs until libuvc PR #381.
