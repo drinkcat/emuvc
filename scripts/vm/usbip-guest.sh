@@ -31,6 +31,21 @@ check "$EMUVC" check-frames -f yuyv -s 640x480 /tmp/frames.yuyv
 check v4l2-ctl -d /dev/video0 -c brightness=200
 v4l2-ctl -d /dev/video0 -C brightness
 
+# The Luxvisions camera's USB device in sysfs; uvc_ifs: its interfaces bound to uvcvideo; lux_video: its
+# capture node (the first video device on its VideoControl interface).
+lux=$(basename "$(dirname "$(grep -lx 0052 /sys/bus/usb/devices/*/idProduct | head -n 1)")")
+uvc_ifs() { for f in /sys/bus/usb/drivers/uvcvideo/"$lux":*; do [ -e "$f" ] && printf "%s " "${f##*/}"; done; }
+lux_video() {
+  for n in $(ls /sys/class/video4linux | sort -V); do
+    readlink -f "/sys/class/video4linux/$n/device" | grep -q "/$lux:1\.0$" && { echo "/dev/$n"; return 0; }
+  done
+  return 1
+}
+# The baseline for "uvcvideo after libuvc".
+lux_ifs=$(uvc_ifs)
+echo "uvcvideo has $lux: $lux_ifs"
+check test -n "$lux_ifs"
+
 step "libuvc through the real libusb (detaches uvcvideo)"
 # Over USB/IP, frames can arrive in bursts. libuvc only hands its callback the newest
 # completed frame, so one that completes while stream_test is still decoding the last
@@ -55,6 +70,26 @@ shim=$(LD_PRELOAD="$ROOT/target/debug/libemuvc_libusb.so" EMUVC_DEVICE=luxvision
 [ "$shim" -gt 0 ] && shim=1
 echo "  the kernel saw libuvc resubmit: $kernel, the shim: $shim"
 check test "$kernel" = "$shim"
+
+# libuvc detached uvcvideo from the interfaces it claimed: closing the camera must attach it back
+# (uvc_release_if: libusb_attach_kernel_driver), as before libuvc, and V4L2 capture must work again.
+step "uvcvideo after libuvc"
+# uvc_back: uvcvideo has the same interfaces of the camera as before libuvc, and its capture node (waits 5 s).
+uvc_back() {
+  for i in $(seq 50); do
+    [ "$(uvc_ifs)" = "$lux_ifs" ] && lux_video >/dev/null && return 0
+    sleep 0.1
+  done
+  echo "  uvcvideo not rebound: it has $lux: $(uvc_ifs)(before libuvc: $lux_ifs), capture node: $(lux_video)"
+  return 1
+}
+check uvc_back
+if vid=$(lux_video); then
+  echo "capture node: $vid"
+  check v4l2-ctl -d "$vid" --set-fmt-video=width=640,height=480,pixelformat=YUYV \
+    --stream-mmap=4 --stream-count=30 --stream-to=/tmp/frames-after.yuyv
+  check "$EMUVC" check-frames -f yuyv -s 640x480 /tmp/frames-after.yuyv
+fi
 
 # serve CONFIG|SPEC PATTERN: serves a configuration (tests/libuvc/configs/CONFIG.toml) or a device (a model,
 # lsusb:DUMP...) on the next port and attaches it; $dev is its first new video device whose name matches
