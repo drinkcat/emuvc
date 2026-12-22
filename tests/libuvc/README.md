@@ -69,7 +69,7 @@ Runs libuvc (built out of tree, never modified) against the emuvc libusb shim
 
 ## API coverage (`api_test.c`) and `scripts/libuvc-coverage.sh`
 
-`api_test [-d VID:PID] [-n INDEX] [-m MS] [-l] [-s] MODE...` exercises libuvc's public API
+`api_test [-d VID:PID] [-n INDEX] [-m MS] [-l] [-s] [-w PATH] MODE...` exercises libuvc's public API
 (modes: `info controls convert poll still multi status async negotiate wrap open`, or `all`;
 `open` only lists, finds and opens the device, and prints the outcome for the descriptor cases, with
 the active configuration and the bcdUVC libuvc parsed; with `-x` it leaves the device open for
@@ -79,7 +79,8 @@ opens, streams, stops and closes 20 times in one context; `pair`, explicit too, 
 the first while the second streams, which must keep delivering frames (`configs/pair.toml`); `stillbig`, explicit too, triggers a method 2
 still larger than the video frames, which must arrive whole; `rate`, explicit too, polls for 3 s at the
 camera's rate with an instant consumer and allows 2% of libuvc's frames not handed over, on the real-time
-clock). It discovers
+clock; `wraptwice`, explicit too, calls `uvc_wrap()` twice on one descriptor of the device node `-w PATH`, which only means
+something through the kernel's usbfs: the USB/IP VM test runs it). It discovers
 what the device offers through libuvc itself (formats, units, extension units, still
 patterns, streaming interfaces), so richer emulated devices raise coverage without code
 changes. Calls a device cannot serve are counted as "soft"; failures are crashes/hangs
