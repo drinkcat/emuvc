@@ -31,7 +31,7 @@ env:
 jobs:
   fmt:
     name: cargo fmt
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install # the version in rust-toolchain.toml
@@ -39,7 +39,7 @@ jobs:
 
   rust:
     name: cargo clippy, test
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install # the version in rust-toolchain.toml
@@ -49,7 +49,7 @@ jobs:
 
   libuvc:
     name: libuvc suite, coverage
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: |
@@ -83,7 +83,7 @@ jobs:
 
   libuvc-asan:
     name: libuvc suite, ASan+UBSan
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: |
@@ -111,7 +111,7 @@ jobs:
     name: libuvc results on the pull request
     needs: [libuvc, libuvc-asan]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     permissions:
       pull-requests: write
     steps:
@@ -149,7 +149,7 @@ jobs:
 
   vm:
     name: USB/IP against the Linux kernel (QEMU)
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       # The VM boots a generic Ubuntu kernel: it has vhci-hcd and uvcvideo, which the
