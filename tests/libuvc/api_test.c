@@ -1488,6 +1488,24 @@ static void mode_leftovers(void) {
   check_leftovers(f, fr);
 }
 
+/* Run with EMUVC_LIBUSB_FAIL=claim_interface=busy@2: uvc_open() makes the first claim (the control interface),
+ * negotiation the second (the streaming interface), which fails as when another program has the camera.
+ * uvc_get_stream_ctrl_format_size() must return that error rather than probe an interface it doesn't hold.
+ * The next negotiation claims it, and succeeds. */
+static void mode_claimbusy(void) {
+  expect(open_device() == 0, "open device");
+  if (!devh) return;
+  const uvc_format_desc_t *f = uvc_get_format_descs(devh);
+  const uvc_frame_desc_t *fr = f ? smallest_frame(f) : NULL;
+  if (!fr) { expect(0, "no format"); return; }
+  uvc_stream_ctrl_t c;
+  uvc_error_t e = uvc_get_stream_ctrl_format_size(devh, &c, fmt_of(f), fr->wWidth, fr->wHeight, 0);
+  expect(e == UVC_ERROR_BUSY, "%ux%u with the streaming interface busy: %s, not Busy", fr->wWidth, fr->wHeight,
+         uvc_strerror(e));
+  e = uvc_get_stream_ctrl_format_size(devh, &c, fmt_of(f), fr->wWidth, fr->wHeight, 0);
+  expect(e == UVC_SUCCESS, "%ux%u once the interface is free: %s", fr->wWidth, fr->wHeight, uvc_strerror(e));
+}
+
 static void mode_negotiate(void) {
   expect(open_device() == 0, "open device");
   if (!devh) return;
@@ -1928,6 +1946,7 @@ static const struct { const char *name; mode_fn fn; int not_in_all; } MODES[] = 
   {"stillbig", mode_stillbig, 1}, /* explicit only: libuvc cuts such stills (libuvc#256) */
   {"rate", mode_rate, 1},         /* explicit only: needs the real-time clock */
   {"leftovers", mode_leftovers, 1}, /* explicit only: negotiate runs it too */
+  {"claimbusy", mode_claimbusy, 1}, /* explicit only: needs EMUVC_LIBUSB_FAIL=claim_interface=busy@2 */
   {"autoupdate", mode_autoupdate, 1}, /* explicit only: needs a camera whose auto modes move */
   {"wraptwice", mode_wraptwice, 1}, /* explicit only: needs a real device node (-w) */
 };

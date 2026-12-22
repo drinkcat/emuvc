@@ -435,12 +435,15 @@ done
 # A ctrl full of leftovers, as on the caller's stack (api_test leftovers, also part of negotiate): libuvc takes
 # the fields it doesn't negotiate from GET_MAX(PROBE), what it returns from GET_CUR(PROBE), and goes on when
 # they fail. GET_MAX stalls: SET_CUR(PROBE) carries the leftovers, which the emulated camera echoes. Every
-# probe request fails (a busy streaming interface, whose failed claim libuvc ignores too): libuvc succeeds,
-# with the leftovers as dwMaxVideoFrameSize and dwMaxPayloadTransferSize.
+# probe request fails: until libuvc#382, libuvc succeeded, with the leftovers as dwMaxVideoFrameSize and
+# dwMaxPayloadTransferSize; it returns the error now.
 BUG="libuvc#242: when GET_MAX(PROBE) fails, uvc_get_stream_ctrl_format_size() goes on, and SET_CUR(PROBE) sends the caller's uninitialised ctrl fields (wKeyFrameRate, wCompQuality, ...)" \
   CHECK_RE='^RESULT mode=leftovers ' TEST_BIN=api_test run_case api-probe-get-max-stall bug EMUVC_CONFIG="$CFG/probe-get-max-stall.toml" -- leftovers
-BUG="when every probe request fails (a busy streaming interface, whose failed claim it ignores too), uvc_get_stream_ctrl_format_size() succeeds, with the caller's uninitialised dwMaxVideoFrameSize and dwMaxPayloadTransferSize" \
-  CHECK_RE='^RESULT mode=leftovers ' TEST_BIN=api_test run_case api-probe-all-stall bug EMUVC_CONFIG="$CFG/probe-all-stall.toml" -- leftovers
+CHECK_RE='^RESULT mode=leftovers ' TEST_BIN=api_test run_case api-probe-all-stall pass EMUVC_CONFIG="$CFG/probe-all-stall.toml" -- leftovers
+# The streaming interface can't be claimed (another program has it): uvc_open() claims the control interface
+# first, negotiation the streaming one second. Until libuvc#382, negotiation ignored the failed claim and
+# probed the interface anyway.
+CHECK_RE='^RESULT mode=claimbusy ' TEST_BIN=api_test run_case api-claim-streaming-busy pass $D $V EMUVC_LIBUSB_FAIL=claim_interface=busy@2 -- claimbusy
 # missing descriptors (libuvc#172, #195, #300, #71): no input header in the streaming interface, a VC
 # header that lists no streaming interface
 for c in desc-no-input-header desc-vc-no-streaming; do
