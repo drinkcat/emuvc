@@ -357,6 +357,8 @@ fn dfu_interface(cfg: &mut ConfigBuilder) {
 /// Full descriptor set of the device (high speed).
 /// BOS from the real device: a Microsoft OS 2.0 platform capability
 /// (vendor code 1, 1248-byte descriptor set) and a firmware status capability.
+/// The descriptor set itself was not captured: a placeholder of its length answers
+/// Windows (see `emuvc_usb::msos`).
 const BOS: [u8; 41] = [
     0x05, 0x0f, 0x29, 0x00, 0x02, //
     0x1c, 0x10, 0x05, 0x00, 0xdf, 0x60, 0xdd, 0xd8, 0x89, 0x45, 0xc7, 0x4c, 0x9c, 0xd2, 0x65, 0x9d,

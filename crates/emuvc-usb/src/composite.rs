@@ -12,6 +12,7 @@ use crate::desc::{self, ConfigView, DeviceDescriptor, dtype};
 use crate::device::{
     BusTime, ControlReply, Ctx, EndpointInfo, InReply, IsoReply, OutReply, UsbDevice,
 };
+use crate::msos;
 use crate::status::UsbError;
 use crate::types::{
     Direction, Recipient, RequestKind, SetupPacket, Speed, TransferType, feature, std_request,
@@ -71,6 +72,9 @@ pub struct Descriptors {
     /// Full configuration descriptors (index order).
     pub configs: Vec<Vec<u8>>,
     pub bos: Option<Vec<u8>>,
+    /// The Microsoft OS 2.0 descriptor set the BOS advertises (see [`crate::msos`]). Without
+    /// one, a valid placeholder of the advertised length answers Windows.
+    pub ms_os20: Option<Vec<u8>>,
     /// String descriptors by index (index 0, the LANGID list, is built from `langids`).
     pub strings: BTreeMap<u8, String>,
     pub langids: Vec<u16>,
@@ -401,6 +405,23 @@ impl CompositeDevice {
         }
     }
 
+    /// The MS OS 2.0 descriptor set request, when the BOS advertises one.
+    fn ms_os20_request(&self, setup: &SetupPacket) -> Option<ControlReply> {
+        let cap = msos::capability(self.desc.bos.as_deref()?)?;
+        if setup.request_type != 0xc0
+            || setup.request != cap.vendor_code
+            || setup.index != msos::DESCRIPTOR_INDEX
+        {
+            return None;
+        }
+        let mut set = match &self.desc.ms_os20 {
+            Some(s) => s.clone(),
+            None => msos::placeholder_set(cap.total_length)?,
+        };
+        set.truncate(setup.length as usize);
+        Some(ControlReply::data(set))
+    }
+
     fn route_interface(&mut self, cx: &mut Ctx, setup: &SetupPacket, data: &[u8]) -> ControlReply {
         match self.slot_for_interface(setup.index as u8) {
             Some(s) => self.slots[s].func.control(cx, setup, data),
@@ -444,6 +465,9 @@ impl UsbDevice for CompositeDevice {
     }
 
     fn control(&mut self, cx: &mut Ctx, setup: &SetupPacket, data: &[u8]) -> ControlReply {
+        if let Some(set) = self.ms_os20_request(setup) {
+            return set;
+        }
         match (setup.kind(), setup.recipient()) {
             (RequestKind::Standard, _) => self.standard(cx, setup, data),
             (_, Recipient::Interface) => self.route_interface(cx, setup, data),
