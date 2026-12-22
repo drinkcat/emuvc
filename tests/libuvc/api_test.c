@@ -23,6 +23,11 @@
 #include <fcntl.h>
 #include <string.h>
 #include <unistd.h>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#elif defined(__APPLE__)
+#include <malloc/malloc.h>
+#endif
 
 extern void uvc_print_frameformats(uvc_device_handle_t *devh); /* exported, not in the public header */
 
@@ -1198,6 +1203,109 @@ static void mode_stillbig(void) {
   expect(0, "no format with a still image larger than a video frame");
 }
 
+/* ================= restream ================= */
+/* Reconfigure an open stream (libuvc PR #385): open it at the smallest frame size, stop, give it the
+ * largest with uvc_stream_ctrl(), start it again, then go back to the smallest. Every frame polled after
+ * a restart must be whole and of the new size. Before that PR, libuvc sized its frame buffers once, in
+ * uvc_stream_open_ctrl(), and larger frames overflowed them: the buffers are checked before each
+ * restart, so that this fails cleanly instead. Not part of `all`. */
+#if defined(__GLIBC__)
+#define usable_size malloc_usable_size
+#elif defined(__APPLE__)
+#define usable_size malloc_size
+#endif
+
+static int restream_round(uvc_stream_handle_t *st, const uvc_frame_desc_t *fr, size_t bytes, int first) {
+  int whole = 0;
+#ifdef usable_size
+  uint32_t max = st->cur_ctrl.dwMaxVideoFrameSize;
+  if (usable_size(st->outbuf) < max || usable_size(st->holdbuf) < max) {
+    printf("  %ux%u: frame buffers of %zu and %zu bytes for dwMaxVideoFrameSize %u, not streaming\n", fr->wWidth,
+           fr->wHeight, usable_size(st->outbuf), usable_size(st->holdbuf), max);
+    expect(0, "frame buffers fit dwMaxVideoFrameSize %u at %ux%u", max, fr->wWidth, fr->wHeight);
+    return 0;
+  }
+#endif
+  if (soft(uvc_stream_start(st, NULL, NULL, 0)) < 0) return 0;
+  /* Both buffers take turns: 4 frames fill each twice. Polls without a frame are skipped: after a
+   * restart, libuvc returns none until the frame sequence passes the last run's (see `repoll`). */
+  int empty = 0;
+  while (whole < 4 && empty < 40) {
+    uvc_frame_t *fp = NULL;
+    if (uvc_stream_get_frame(st, &fp, 2000000) != UVC_SUCCESS) break;
+    if (!fp) { empty++; continue; }
+    int ok = fp->data_bytes == bytes && fp->width == fr->wWidth && fp->height == fr->wHeight;
+    if (!ok)
+      printf("  %ux%u: frame %d is %ux%u, %zu bytes (want %zu)\n", fr->wWidth, fr->wHeight, whole, fp->width, fp->height,
+             fp->data_bytes, bytes);
+    if (!ok) break;
+    whole++;
+  }
+  uvc_stream_stop(st);
+  printf("  %ux%u (%zu bytes)%s: %d of 4 frames whole (%d empty polls)\n", fr->wWidth, fr->wHeight, bytes,
+         first ? ", at open" : "", whole, empty);
+  expect(whole == 4, "4 whole %ux%u frames after %s", fr->wWidth, fr->wHeight, first ? "uvc_stream_open_ctrl()" : "uvc_stream_ctrl()");
+  return whole == 4;
+}
+
+static void mode_restream(void) {
+  expect(open_device() == 0, "open device");
+  if (!devh) return;
+  for (const uvc_format_desc_t *f = uvc_get_format_descs(devh); f; f = f->next) {
+    if (f->bDescriptorSubtype != UVC_VS_FORMAT_UNCOMPRESSED || !f->bBitsPerPixel || fmt_of(f) == UVC_FRAME_FORMAT_UNKNOWN)
+      continue;
+    const uvc_frame_desc_t *small = smallest_frame(f), *large = NULL;
+    for (const uvc_frame_desc_t *fr = f->frame_descs; fr; fr = fr->next)
+      if (!large || (uint32_t)fr->wWidth * fr->wHeight > (uint32_t)large->wWidth * large->wHeight) large = fr;
+    if (!small || small == large) continue;
+    size_t small_bytes = (size_t)small->wWidth * small->wHeight * f->bBitsPerPixel / 8;
+    size_t large_bytes = (size_t)large->wWidth * large->wHeight * f->bBitsPerPixel / 8;
+    uvc_stream_ctrl_t cs, cl;
+    uvc_stream_handle_t *st;
+    if (soft(ctrl_for(f, small, default_interval(small), &cs)) < 0) return;
+    if (soft(ctrl_for(f, large, default_interval(large), &cl)) < 0) return;
+    if (soft(uvc_stream_open_ctrl(devh, &st, &cs)) < 0) return;
+    if (restream_round(st, small, small_bytes, 1)) {
+      expect(uvc_stream_ctrl(st, &cl) == UVC_SUCCESS, "uvc_stream_ctrl() to %ux%u", large->wWidth, large->wHeight);
+      if (restream_round(st, large, large_bytes, 0)) {
+        expect(uvc_stream_ctrl(st, &cs) == UVC_SUCCESS, "uvc_stream_ctrl() back to %ux%u", small->wWidth, small->wHeight);
+        restream_round(st, small, small_bytes, 0);
+      }
+    }
+    uvc_stream_close(st);
+    return;
+  }
+  expect(0, "no uncompressed format with two frame sizes");
+}
+
+/* ================= repoll ================= */
+/* Stop a polled stream and start it again: the first poll must return a frame. uvc_stream_start()
+ * restarts the frame sequence at 1, but uvc_stream_get_frame() compares it with the last sequence it
+ * returned, from the previous run, and returns no frame (UVC_SUCCESS, NULL) until the new run passes
+ * it. Not part of `all`. */
+static void mode_repoll(void) {
+  expect(open_device() == 0, "open device");
+  if (!devh) return;
+  const uvc_format_desc_t *f = uvc_get_format_descs(devh);
+  const uvc_frame_desc_t *fr = f ? smallest_frame(f) : NULL;
+  uvc_stream_ctrl_t c;
+  uvc_stream_handle_t *st;
+  if (!fr || soft(ctrl_for(f, fr, default_interval(fr), &c)) < 0) return;
+  if (soft(uvc_stream_open_ctrl(devh, &st, &c)) < 0) return;
+  for (int run = 0; run < 2; run++) {
+    if (soft(uvc_stream_start(st, NULL, NULL, 0)) < 0) break;
+    int got = 0;
+    for (int i = 0; i < 4; i++) {
+      uvc_frame_t *fp = NULL;
+      if (uvc_stream_get_frame(st, &fp, 2000000) == UVC_SUCCESS && fp) got++;
+    }
+    uvc_stream_stop(st);
+    printf("  run %d: %d of 4 polls returned a frame\n", run, got);
+    expect(got == 4, "every poll returns a frame in run %d (%d of 4)", run, got);
+  }
+  uvc_stream_close(st);
+}
+
 /* ================= multi ================= */
 static void mode_multi(void) {
   expect(open_device() == 0, "open device");
@@ -1926,6 +2034,8 @@ static const struct { const char *name; mode_fn fn; int not_in_all; } MODES[] = 
   {"pair", mode_pair, 1},     /* explicit only: needs two cameras */
   {"stereo", mode_stereo, 1}, /* explicit only: needs a camera with two video functions */
   {"stillbig", mode_stillbig, 1}, /* explicit only: libuvc cuts such stills (libuvc#256) */
+  {"restream", mode_restream, 1}, /* explicit only: libuvc's buffers keep the size at open (libuvc PR #385) */
+  {"repoll", mode_repoll, 1},     /* explicit only: libuvc returns no frame after a restart */
   {"rate", mode_rate, 1},         /* explicit only: needs the real-time clock */
   {"leftovers", mode_leftovers, 1}, /* explicit only: negotiate runs it too */
   {"autoupdate", mode_autoupdate, 1}, /* explicit only: needs a camera whose auto modes move */
@@ -1933,7 +2043,7 @@ static const struct { const char *name; mode_fn fn; int not_in_all; } MODES[] = 
 };
 
 static void usage(void) {
-  fprintf(stderr, "usage: api_test [-d VID:PID] [-n INDEX] [-m STATUS_WAIT_MS] [-l] [-s] [-x] [-w PATH] MODE...\n  modes: info controls convert poll still multi status async negotiate wrap open absent soak pair stereo stillbig rate leftovers autoupdate wraptwice all\n");
+  fprintf(stderr, "usage: api_test [-d VID:PID] [-n INDEX] [-m STATUS_WAIT_MS] [-l] [-s] [-x] [-w PATH] MODE...\n  modes: info controls convert poll still multi status async negotiate wrap open absent soak pair stereo stillbig restream repoll rate leftovers autoupdate wraptwice all\n");
 }
 
 int main(int argc, char **argv) {

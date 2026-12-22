@@ -77,7 +77,12 @@ the active configuration and the bcdUVC libuvc parsed; with `-x` it leaves the d
 control (getters and setters) of the units the device lacks, which must all fail; `soak`, not part of `all` either,
 opens, streams, stops and closes 20 times in one context; `pair`, explicit too, opens two cameras in one context and closes
 the first while the second streams, which must keep delivering frames (`configs/pair.toml`); `stillbig`, explicit too, triggers a method 2
-still larger than the video frames, which must arrive whole; `rate`, explicit too, polls for 3 s at the
+still larger than the video frames, which must arrive whole; `restream`, explicit too, opens a stream at the
+smallest uncompressed frame size, then gives it the largest with `uvc_stream_ctrl()` and back, and polls whole frames of
+each size (libuvc PR #385: the frame buffers must follow; it checks their size before each restart, so that
+libuvc fails cleanly instead of overflowing them; polls without a frame are skipped); `repoll`, explicit too, stops a
+polled stream and starts it again, and every poll must return a frame (libuvc restarts the frame sequence at 1, but
+compares it with the previous run's); `rate`, explicit too, polls for 3 s at the
 camera's rate with an instant consumer and allows 2% of libuvc's frames not handed over, on the real-time
 clock; `wraptwice`, explicit too, calls `uvc_wrap()` twice on one descriptor of the device node `-w PATH`, which only means
 something through the kernel's usbfs: the USB/IP VM test runs it). It discovers

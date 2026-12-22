@@ -376,6 +376,13 @@ BUG="libuvc probes before sending any SET_INTERFACE (uvcvideo's uvc_video_init s
 # A method 2 still image larger than the video frames (libuvc#256, libuvc PR #281): it must arrive whole.
 BUG="libuvc#256: a method 2 still larger than the video frames doesn't fit the frame buffer, sized from the video's dwMaxVideoFrameSize" \
   CHECK_RE='^RESULT mode=stillbig ' TEST_BIN=api_test run_case api-still-larger bug EMUVC_CONFIG="$CFG/synthetic-default.toml" $V -- stillbig
+# Reconfigure an open stream: uvc_stream_ctrl() to a larger frame size between stop and start. libuvc must
+# deliver whole frames of the new size, and back (libuvc PR #385).
+BUG="libuvc PR #385: uvc_stream_ctrl() keeps the frame buffers uvc_stream_open_ctrl() sized: larger frames overflow them" \
+  CHECK_RE='^RESULT mode=restream ' TEST_BIN=api_test run_case api-restream-larger bug EMUVC_CONFIG="$CFG/synthetic-default.toml" $V -- restream
+# Stop a polled stream and start it again: the first polls must return frames.
+BUG="after uvc_stream_stop() and uvc_stream_start(), uvc_stream_get_frame() returns no frame until the new run's frame sequence (restarted at 1) passes the last one it returned" \
+  CHECK_RE='^RESULT mode=repoll ' TEST_BIN=api_test run_case api-repoll bug EMUVC_CONFIG="$CFG/synthetic-default.toml" $V -- repoll
 
 # Asynchronous controls (UVC 1.5 2.4.4): completions and a Control Failure Change reach the status callback.
 CHECK_RE='async_ok=[2-9] async_failed=1' run_api api-async-completion EMUVC_CONFIG="$CFG/synthetic-async.toml" -- async
