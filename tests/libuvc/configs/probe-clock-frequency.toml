@@ -1,0 +1,6 @@
+# The probe/commit dwClockFrequency (UVC 1.1+: the clock of the payload header timestamps) differs from
+# the VC header's (48 MHz, deprecated in UVC 1.5): libuvc must report the probe's. pupil-labs/libuvc
+# (92d2f82) always takes the VC header's instead.
+[[device]]
+model = "luxvisions-30c9-0052"
+uvc = { probe_cur = { clock_frequency = 30_000_000 }, commit_cur = { clock_frequency = 30_000_000 } }

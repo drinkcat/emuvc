@@ -246,7 +246,7 @@ CHECK_RE='^RESULT mode=convert ' run_api api-convert-no-dht EMUVC_CONFIG="$CFG/n
 
 # Quirky-but-working devices: the API must behave as on the default device (strict).
 for c in header-6 header-long header-255 eof-payload probe-extra-fields isight idle-zlp probe-len-26 probe-no-frame-size startup-delay no-fid-toggle pts-first-only \
-         clock-wrap-jitter; do
+         clock-wrap-jitter probe-clock-frequency; do
   CHECK_RE='^RESULT mode=poll ' run_api "api-poll-$c" EMUVC_CONFIG="$CFG/$c.toml" -- poll negotiate
 done
 # Misbehaving devices: -l counts failed expectations as soft; crashes and hangs still fail.
