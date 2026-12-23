@@ -25,6 +25,10 @@ case "$(uname -s)" in Darwin) MACOS=1; SHIM="$ROOT/target/debug/libemuvc_libusb.
 # GNU timeout: Homebrew's coreutils names it gtimeout.
 TIMEOUT="timeout"
 command -v timeout >/dev/null || TIMEOUT=gtimeout
+# Windows (MSYS2, MinGW): no LD_PRELOAD and no rpath. Programs load the DLLs next to them first, so
+# libuvc's DLL goes there, and the shim as libusb-1.0.dll.
+WINDOWS=0
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WINDOWS=1; SHIM="$ROOT/target/debug/emuvc_libusb.dll" ;; esac
 CFG="$ROOT/tests/libuvc/configs"
 PATTERN=""
 VERBOSE=0
@@ -82,6 +86,7 @@ cmake -S "$LIBUVC_SRC" -B "$BUILD" -DCMAKE_BUILD_TYPE=Debug ${LIBUVC_CMAKE_FLAGS
 cmake --build "$BUILD" -j"$(getconf _NPROCESSORS_ONLN)" >>"$ROOT/target/libuvc-build.log" 2>&1 \
   || { tail -20 "$ROOT/target/libuvc-build.log"; exit 2; }
 mkdir -p "$OUT"
+RPATH=("-Wl,-rpath,$BUILD")
 PRELOAD=(LD_PRELOAD="${LIBUVC_PRELOAD:+$LIBUVC_PRELOAD:}$SHIM")
 WEAK=()
 if [ $MACOS = 1 ]; then
@@ -91,15 +96,20 @@ if [ $MACOS = 1 ]; then
   # api_test's optional libuvc functions (its __attribute__((weak)) declarations): may be missing
   # from libuvc, resolved at run time. macOS's linker wants each one named.
   WEAK=("-Wl,-U,_uvc_get_power_mode_bitmap" "-Wl,-U,_uvc_get_control_interface")
+elif [ $WINDOWS = 1 ]; then
+  RPATH=()
+  PRELOAD=()
+  cp "$BUILD"/libuvc*.dll "$OUT/"
+  cp "$SHIM" "$OUT/libusb-1.0.dll"
 fi
 # shellcheck disable=SC2046,SC2086
 cc -g -O1 -Wall -Wextra ${LIBUVC_TEST_CFLAGS:-} -o "$OUT/stream_test" "$ROOT/tests/libuvc/stream_test.c" \
-  -I"$LIBUVC_SRC/include" -I"$BUILD/include" -L"$BUILD" -luvc -Wl,-rpath,"$BUILD" \
+  -I"$LIBUVC_SRC/include" -I"$BUILD/include" -L"$BUILD" -luvc ${RPATH[@]+"${RPATH[@]}"} \
   $(pkg-config --cflags --libs libjpeg libusb-1.0) -lpthread
 # api_test uses libuvc internals (libuvc_internal.h) and libusb directly
 # shellcheck disable=SC2046,SC2086
 cc -g -O1 -Wall -Wextra ${LIBUVC_TEST_CFLAGS:-} -o "$OUT/api_test" "$ROOT/tests/libuvc/api_test.c" \
-  -I"$LIBUVC_SRC/include" -I"$BUILD/include" -L"$BUILD" -luvc -Wl,-rpath,"$BUILD" \
+  -I"$LIBUVC_SRC/include" -I"$BUILD/include" -L"$BUILD" -luvc ${RPATH[@]+"${RPATH[@]}"} \
   $(pkg-config --cflags --libs libjpeg libusb-1.0) -lpthread ${WEAK[@]+"${WEAK[@]}"}
 
 # ---- runner ----
@@ -120,7 +130,8 @@ result libuvc "${LIBUVC_REPO:-}" "$LIBUVC_SHA" "$LIBUVC_DESC at $LIBUVC_COMMIT"
 PASS=0; FAIL=0; XFAIL=0
 FAILED=() # "name rc" of failed cases
 BUGS=(); FIXED=() # "name|reference" of known libuvc bugs: still failing / passing now
-TMP="$(mktemp)"; trap 'rm -f "$TMP"' EXIT
+# Not $TMP: MSYS2 exports it, and Windows programs would take this file for their temporary directory.
+CASE_OUT="$(mktemp)"; trap 'rm -f "$CASE_OUT"' EXIT
 
 # run_case NAME EXPECT [VAR=val ...] -- stream_test args...
 #   EXPECT: pass   must exit 0 (EXPECT_RC=N: exit N, an expected, checked failure) and print a line
@@ -141,7 +152,7 @@ run_case() {
   # Emulator-side frame stats ("stop streaming ... frames_dropped") help tell
   # device drops from host drops when a case fails.
   # timeout stays outside LD_PRELOAD: only the test process gets the shim (and libasan).
-  $TIMEOUT 60 env "${PRELOAD[@]}" EMUVC_LOG="${EMUVC_LOG:-emuvc_uvc::stream=info}" "${envs[@]}" "$OUT/${TEST_BIN:-stream_test}" "$@" >"$TMP" 2>&1 || rc=$?
+  $TIMEOUT -k 10 60 env ${PRELOAD[@]+"${PRELOAD[@]}"} EMUVC_LOG="${EMUVC_LOG:-emuvc_uvc::stream=info}" "${envs[@]}" "$OUT/${TEST_BIN:-stream_test}" "$@" >"$CASE_OUT" 2>&1 || rc=$?
   local secs=$((SECONDS - t0)) rc_ok=0 re_ok=1 clean=0 verdict=FAIL
   # macOS: no core dumps on a runner. A crash (a signal but SIGTERM/SIGKILL, so no timeout) runs again
   # under lldb, for a backtrace in the case's output: every thread's, then the crashed thread's top
@@ -151,11 +162,11 @@ run_case() {
       $TIMEOUT -k 10 120 env EMUVC_LOG=warn "${envs[@]}" lldb --batch \
         -o "settings set target.env-vars ${PRELOAD[*]}" -o "process handle SIGALRM -s false -p true" \
         -o run -k "thread backtrace all" -k "thread backtrace 12" -k quit -- "$OUT/${TEST_BIN:-stream_test}" "$@" 2>&1 | tail -n 200 || true
-    } >>"$TMP"
+    } >>"$CASE_OUT"
   fi
   [ $rc -eq "${EXPECT_RC:-0}" ] && rc_ok=1
-  if [ -n "${CHECK_RE:-}" ] && ! grep -Eq "$CHECK_RE" "$TMP"; then re_ok=0; echo "(missing output /$CHECK_RE/)" >>"$TMP"; fi
-  if [ -n "${CHECK_NOT_RE:-}" ] && grep -Eq "$CHECK_NOT_RE" "$TMP"; then re_ok=0; echo "(unexpected output /$CHECK_NOT_RE/)" >>"$TMP"; fi
+  if [ -n "${CHECK_RE:-}" ] && ! grep -Eq "$CHECK_RE" "$CASE_OUT"; then re_ok=0; echo "(missing output /$CHECK_RE/)" >>"$CASE_OUT"; fi
+  if [ -n "${CHECK_NOT_RE:-}" ] && grep -Eq "$CHECK_NOT_RE" "$CASE_OUT"; then re_ok=0; echo "(unexpected output /$CHECK_NOT_RE/)" >>"$CASE_OUT"; fi
   case $rc in 0|1) clean=1 ;; esac
   case $expect in
     pass) [ $rc_ok$re_ok = 11 ] && verdict=PASS ;;
@@ -166,7 +177,7 @@ run_case() {
     *) echo "run_case $name: bad EXPECT $expect" >&2; exit 2 ;;
   esac
   result case "$name" $verdict "$(status $rc)"
-  local summary; summary=$({ grep -E '^RESULT|^devices:' "$TMP" || true; } | tr '\n' ' ')
+  local summary; summary=$({ grep -E '^RESULT|^devices:' "$CASE_OUT" || true; } | tr '\n' ' ')
   case $verdict in
     PASS) PASS=$((PASS + 1)); echo "PASS $name (${secs}s) $summary" ;;
     XPASS) PASS=$((PASS + 1)); FIXED+=("$name|$BUG"); echo "XPASS $name (${secs}s) [fixed? $BUG] $summary" ;;
@@ -181,9 +192,9 @@ run_case() {
       FAIL) echo "::error title=FAIL in $suite::$name: exit status $rc" ;;
     esac
   fi
-  if [ $VERBOSE = 1 ]; then sed 's/^/    | /' "$TMP"
-  elif [ $verdict = FAIL ]; then tail -15 "$TMP" | sed 's/^/    | /'
-  elif [ $verdict = XFAIL ]; then { grep -E '^ *FAIL|^uvc_' "$TMP" || true; } | head -3 | sed 's/^/    | /'; fi
+  if [ $VERBOSE = 1 ]; then sed 's/^/    | /' "$CASE_OUT"
+  elif [ $verdict = FAIL ]; then tail -15 "$CASE_OUT" | sed 's/^/    | /'
+  elif [ $verdict = XFAIL ]; then { grep -E '^ *FAIL|^uvc_' "$CASE_OUT" || true; } | head -3 | sed 's/^/    | /'; fi
   CHECK_RE=""; CHECK_NOT_RE=""; EXPECT_RC=""; BUG=""; BUG_CRASH=""; return 0
 }
 CHECK_RE=""; CHECK_NOT_RE=""; EXPECT_RC=""; BUG=""; BUG_CRASH=""

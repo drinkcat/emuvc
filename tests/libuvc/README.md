@@ -8,6 +8,9 @@ Runs libuvc (built out of tree, never modified) against the emuvc libusb shim
 Also on macOS, with the shim as the programs' `libusb-1.0.0.dylib` through `DYLD_LIBRARY_PATH`:
 see [docs/MACOS.md](../../docs/MACOS.md).
 
+Also on Windows, in an MSYS2 UCRT64 shell, with the shim as the programs' `libusb-1.0.dll`: see
+[docs/WINDOWS.md](../../docs/WINDOWS.md).
+
 * Tests upstream libuvc master, fetched into `target/libuvc-src` on every run (offline: the copy
   fetched last). `LIBUVC_REPO` / `LIBUVC_REF` select another repository or branch, tag or ref
   (e.g. `LIBUVC_REF=pull/336/head`); `LIBUVC_SRC=DIR` tests a local checkout as is.
