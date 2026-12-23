@@ -24,6 +24,9 @@ see [docs/MACOS.md](../../docs/MACOS.md).
   Actions, every XPASS and FAIL is also an annotation on the run and the pull request.
 * `LIBUVC_TEST_MARKDOWN=FILE` appends a Markdown report: counts, failed cases, and the known
   libuvc bugs (still failing, or passing now).
+* `LIBUVC_TEST_RESULTS=FILE` appends the libuvc commit and every case's outcome as tab-separated
+  records. `scripts/report-diff.py BASE HEAD` compares two runs' records: CI's pull request
+  comment starts with the changes against main.
 * `stream_test.c` is the client: it streams, decodes the frame stamp
   (`crates/emuvc-video/src/stamp.rs`) and reports
   `RESULT frames=.. corrupt=.. gaps=.. max_gap=.. skipped=.. fps=.. meta=.. meta_bad=..` (exit 0 ok, 1 failed,
@@ -127,12 +130,13 @@ replies) requires every typed control to fail, for configs whose control replies
 (`configs/short-control-replies.toml`). Each mode prints `RESULT mode=.. ok=.. soft=.. fail=..`.
 Cases: `api-*` in `libuvc-test.sh`.
 
-    scripts/libuvc-coverage.sh [--functions] [--uncovered FILE.c] [--markdown FILE] [--html DIR] [-k PATTERN] [-v]
+    scripts/libuvc-coverage.sh [--functions] [--uncovered FILE.c] [--markdown FILE] [--results FILE] [--html DIR] [-k PATTERN] [-v]
 
 builds an instrumented libuvc (`target/libuvc-cov`), clears stale `.gcda`, runs the suite
 and prints the gcov summary (`scripts/gcov-summary.py`), also when the suite fails; the exit
 status is the suite's. `--markdown FILE` appends the suite report and the coverage table (CI
-uses the job summary), `--html DIR` writes annotated sources with gcovr.
+uses the job summary), `--results FILE` the suite's and the coverage numbers as records (see
+`LIBUVC_TEST_RESULTS`), `--html DIR` writes annotated sources with gcovr.
 
 `api_test` includes libuvc's internal header (stream interfaces, claim, probe helpers) so it
 needs the libuvc source tree, as `libuvc-test.sh` already does.

@@ -3,19 +3,21 @@
 # whole libuvc-test.sh suite and prints a gcov summary (also when the suite fails;
 # the exit status is the suite's).
 # usage: scripts/libuvc-coverage.sh [--functions] [--uncovered FILE.c] [--uncovered-branches FILE.c]
-#                                   [--markdown FILE] [--html DIR] [-k PATTERN] [-v]
+#                                   [--markdown FILE] [--results FILE] [--html DIR] [-k PATTERN] [-v]
 #   --markdown FILE  append suite results and the coverage table to FILE (e.g. $GITHUB_STEP_SUMMARY)
+#   --results FILE   append suite results and coverage numbers to FILE, for scripts/report-diff.py
 #   --html DIR       annotated-source HTML report (needs gcovr)
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SUMMARY_ARGS=(); TEST_ARGS=(); HTML=""
-usage() { sed -n 's/^# \{0,1\}//; 5,10p' "$0" >&2; exit 2; }
+usage() { sed -n 's/^# \{0,1\}//; 5,9p' "$0" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case $1 in
     --functions) SUMMARY_ARGS+=(--functions) ;;
     --uncovered) SUMMARY_ARGS+=(--uncovered "${2:?--uncovered needs FILE.c}"); shift ;;
     --uncovered-branches) SUMMARY_ARGS+=(--uncovered-branches "${2:?--uncovered-branches needs FILE.c}"); shift ;;
     --markdown) export LIBUVC_TEST_MARKDOWN="${2:?--markdown needs FILE}"; SUMMARY_ARGS+=(--markdown "$2"); shift ;;
+    --results) export LIBUVC_TEST_RESULTS="${2:?--results needs FILE}"; SUMMARY_ARGS+=(--results "$2"); shift ;;
     --html) HTML="${2:?--html needs DIR}"; shift ;;
     -k) TEST_ARGS+=(-k "${2:?-k needs PATTERN}"); shift ;;
     -v) TEST_ARGS+=(-v) ;;
