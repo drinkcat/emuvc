@@ -92,8 +92,10 @@ struct PendingSet {
     fail: Option<u8>,
 }
 
-/// Completion delay of asynchronous controls without `async_ms` (they take over 10 ms).
-const DEFAULT_ASYNC_MS: u64 = 20;
+/// Completion delay of asynchronous controls without `async_ms` (they take over 10 ms). Long enough
+/// for a host to see the control pending: a GET_CUR and a SET_CUR, each with its request error code
+/// read back, take several milliseconds apiece on a slow machine (the macOS CI VMs).
+const DEFAULT_ASYNC_MS: u64 = 100;
 
 /// A device-initiated event, e.g. from a test scenario:
 ///

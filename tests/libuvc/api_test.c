@@ -107,6 +107,13 @@ static uint32_t default_interval(const uvc_frame_desc_t *fr) {
   if (fr->intervals && fr->intervals[0]) return fr->intervals[0];
   return fr->dwDefaultFrameInterval ? fr->dwDefaultFrameInterval : fr->dwMinFrameInterval;
 }
+/* The longest frame interval (the lowest frame rate). */
+static uint32_t slowest_interval(const uvc_frame_desc_t *fr) {
+  uint32_t m = 0;
+  if (fr->intervals) for (int i = 0; fr->intervals[i]; i++) if (fr->intervals[i] > m) m = fr->intervals[i];
+  if (!m) m = fr->dwMaxFrameInterval;
+  return m ? m : default_interval(fr);
+}
 
 /* Negotiate ctrl for (format, frame, interval) on any interface, by interface-of-format. */
 static uvc_error_t ctrl_for(const uvc_format_desc_t *f, const uvc_frame_desc_t *fr, uint32_t interval, uvc_stream_ctrl_t *c) {
@@ -1060,6 +1067,25 @@ static void mode_poll(void) {
  * delivers it like a video frame, cut at the video dwMaxVideoFrameSize. So stream an
  * uncompressed frame size larger than the smallest still size: the still then shows up as one
  * frame of exactly the still's byte count. */
+/* Frame sizes seen by check_still_frame's callback: libuvc calls it for every frame, where polling
+ * (uvc_stream_get_frame) gives only the newest one, and a slow poll would miss the still. */
+static pthread_mutex_t still_lock = PTHREAD_MUTEX_INITIALIZER;
+static size_t still_bytes_want, video_bytes_want;
+static int still_seen, video_seen, video_after_still;
+static void still_cb(uvc_frame_t *f, void *p) {
+  (void)p;
+  if (!f) return;
+  pthread_mutex_lock(&still_lock);
+  if (f->data_bytes == still_bytes_want) still_seen++;
+  else if (f->data_bytes == video_bytes_want) { video_seen++; if (still_seen) video_after_still = 1; }
+  pthread_mutex_unlock(&still_lock);
+}
+static void still_counts(int *still, int *video, int *after) {
+  pthread_mutex_lock(&still_lock);
+  *still = still_seen; *video = video_seen; *after = video_after_still;
+  pthread_mutex_unlock(&still_lock);
+}
+
 static void check_still_frame(void) {
   for (const uvc_format_desc_t *f = uvc_get_format_descs(devh); f; f = f->next) {
     if (f->bDescriptorSubtype != UVC_VS_FORMAT_UNCOMPRESSED || !f->bBitsPerPixel || !f->still_frame_desc ||
@@ -1077,23 +1103,25 @@ static void check_still_frame(void) {
     size_t video_bytes = (size_t)fr->wWidth * fr->wHeight * f->bBitsPerPixel / 8;
     uvc_stream_ctrl_t c; uvc_still_ctrl_t sc; uvc_stream_handle_t *st;
     memset(&sc, 0, sizeof sc);
-    if (soft(ctrl_for(f, fr, default_interval(fr), &c)) < 0) return;
+    /* The slowest frame rate: libuvc holds one finished frame for its callback, and the next video
+     * frame replaces a still the callback thread hasn't taken yet. */
+    if (soft(ctrl_for(f, fr, slowest_interval(fr), &c)) < 0) return;
     expect(uvc_get_still_ctrl_format_size(devh, &c, &sc, s->wWidth, s->wHeight) == UVC_SUCCESS, "still %ux%u negotiated", s->wWidth, s->wHeight);
     if (soft(uvc_stream_open_ctrl(devh, &st, &c)) < 0) return;
-    int got_still = 0, video_after = 0;
-    if (soft(uvc_stream_start(st, NULL, NULL, 0)) >= 0) {
-      uvc_frame_t *fp = NULL;
-      uvc_stream_get_frame(st, &fp, 2000000);
+    int got_still = 0, video = 0, video_after = 0;
+    pthread_mutex_lock(&still_lock);
+    still_bytes_want = still_bytes; video_bytes_want = video_bytes;
+    still_seen = video_seen = video_after_still = 0;
+    pthread_mutex_unlock(&still_lock);
+    if (soft(uvc_stream_start(st, still_cb, NULL, 0)) >= 0) {
+      /* a video frame first, then the still, then video again: 2 s for each */
+      for (int t = 0; t < 200 && (still_counts(&got_still, &video, &video_after), !video); t++) usleep(10000);
       uvc_error_t te = uvc_trigger_still(devh, &sc);
       expect(te == UVC_SUCCESS, "trigger still: %s", uvc_strerror(te));
       if (te == UVC_SUCCESS)
-        for (int i = 0; i < 10 && !(got_still && video_after); i++) {
-          fp = NULL;
-          if (uvc_stream_get_frame(st, &fp, 1000000) != UVC_SUCCESS || !fp) continue;
-          if (fp->data_bytes == still_bytes) got_still++;
-          else if (got_still && fp->data_bytes == video_bytes) video_after = 1;
-        }
+        for (int t = 0; t < 400 && (still_counts(&got_still, &video, &video_after), !video_after); t++) usleep(10000);
       uvc_stream_stop(st);
+      still_counts(&got_still, &video, &video_after);
     }
     uvc_stream_close(st);
     printf("  still frame: format %u video %ux%u still %ux%u: still frames=%d\n", f->bFormatIndex, fr->wWidth, fr->wHeight,
