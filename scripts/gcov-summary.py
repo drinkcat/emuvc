@@ -7,6 +7,8 @@ usage: gcov-summary.py OBJDIR [--functions] [--uncovered FILE.c] [--uncovered-br
   --uncovered FILE.c           list the never-executed line ranges of FILE.c
   --uncovered-branches FILE.c  list the executed lines of FILE.c with branches (or conditions) never taken
   --markdown FILE              also append the table to FILE as Markdown
+  --results FILE               also append the numbers to FILE as tab-separated records
+                               (coverage FILE.c METRIC COVERED TOTAL, see scripts/report-diff.py)
 
 Branches are gcc's: every outcome of every conditional jump, including the ones macros
 expand to, so 100% is not a realistic goal. The conditions column (masking MC/DC) appears
@@ -23,6 +25,7 @@ show_functions = "--functions" in sys.argv
 uncovered_file = arg("--uncovered")
 uncovered_branches_file = arg("--uncovered-branches")
 markdown = arg("--markdown")
+results = arg("--results")
 
 gcov = os.environ.get("GCOV", "gcov")
 gcov_help = subprocess.run([gcov, "--help"], capture_output=True, text=True).stdout
@@ -78,6 +81,12 @@ if markdown:
         for name, s in rows:
             md.write(f"| `{name}` | " + " | ".join(f"{pct(*s[c])} ({s[c][0]}/{s[c][1]})" for c in cols) + " |\n")
         md.write("| **total** | " + " | ".join(f"**{pct(*total[c])}** ({total[c][0]}/{total[c][1]})" for c in cols) + " |\n\n")
+
+if results:
+    with open(results, "a") as r:
+        for name, s in rows:
+            for c in cols:
+                r.write(f"coverage\t{name}\t{c}\t{s[c][0]}\t{s[c][1]}\n")
 
 def ranges(nums):
     out, start, prev = [], None, None

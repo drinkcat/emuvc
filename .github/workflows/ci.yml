@@ -58,8 +58,11 @@ jobs:
       - run: rustup toolchain install # the version in rust-toolchain.toml
       - uses: Swatinem/rust-cache@v2
       # Suite results and the coverage table go to the job summary and the pull request comment
-      # (report job), annotated sources to the artifact.
-      - run: scripts/libuvc-coverage.sh --markdown "$RUNNER_TEMP/report.md" --html target/libuvc-coverage
+      # (report job), annotated sources to the artifact. results.tsv is for the comparison with
+      # main (report job): main's runs keep theirs in their artifacts.
+      - run: >-
+          scripts/libuvc-coverage.sh --markdown "$RUNNER_TEMP/report.md" --results "$RUNNER_TEMP/results.tsv"
+          --html target/libuvc-coverage
         env:
           LIBUVC_TEST_NAME: coverage
       - name: Job summary
@@ -69,7 +72,9 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: report-1-coverage
-          path: ${{ runner.temp }}/report.md
+          path: |
+            ${{ runner.temp }}/report.md
+            ${{ runner.temp }}/results.tsv
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -91,7 +96,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends cmake pkg-config libjpeg-dev libusb-1.0-0-dev
       - run: rustup toolchain install # the version in rust-toolchain.toml
       - uses: Swatinem/rust-cache@v2
-      - run: LIBUVC_TEST_MARKDOWN="$RUNNER_TEMP/report.md" scripts/libuvc-asan.sh
+      - run: LIBUVC_TEST_MARKDOWN="$RUNNER_TEMP/report.md" LIBUVC_TEST_RESULTS="$RUNNER_TEMP/results.tsv" scripts/libuvc-asan.sh
       - name: Job summary
         if: ${{ !cancelled() }}
         run: if [ -f "$RUNNER_TEMP/report.md" ]; then cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
@@ -99,7 +104,9 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: report-2-asan
-          path: ${{ runner.temp }}/report.md
+          path: |
+            ${{ runner.temp }}/report.md
+            ${{ runner.temp }}/results.tsv
           if-no-files-found: ignore
       - if: always()
         run: rm -rf target/libuvc-* target/vm # see the libuvc job
@@ -114,7 +121,9 @@ jobs:
       - run: rustup toolchain install # the version in rust-toolchain.toml
       - uses: Swatinem/rust-cache@v2
       - name: libuvc suite
-        run: LIBUVC_TEST_NAME=macOS LIBUVC_TEST_MARKDOWN="$RUNNER_TEMP/report.md" scripts/libuvc-test.sh
+        run: >-
+          LIBUVC_TEST_NAME=macOS LIBUVC_TEST_MARKDOWN="$RUNNER_TEMP/report.md"
+          LIBUVC_TEST_RESULTS="$RUNNER_TEMP/results.tsv" scripts/libuvc-test.sh
       - name: libuvc build log
         if: failure()
         run: cat target/libuvc-build.log || true
@@ -125,26 +134,74 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: report-4-macos
-          path: ${{ runner.temp }}/report.md
+          path: |
+            ${{ runner.temp }}/report.md
+            ${{ runner.temp }}/results.tsv
           if-no-files-found: ignore
       - if: always()
         run: rm -rf target/libuvc-* # see the libuvc job
 
   # Posts the libuvc suite reports (counts, failures, known libuvc bugs, XPASS) as one pull request
   # comment, updated in place on later pushes. Not for pull requests from forks: their token is
-  # read-only.
+  # read-only. The comment starts with the changes against main's run (scripts/report-diff.py):
+  # the run of the pull request's base commit, or else main's latest with results. Both follow
+  # libuvc master: when libuvc moved between them, the comment says so first.
   report:
     name: libuvc results on the pull request
     needs: [libuvc, libuvc-asan, libuvc-macos]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     permissions:
+      contents: read
+      actions: read # main's artifacts
       pull-requests: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/report-diff.py
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v7
         with:
           pattern: report-*
           path: reports
+      - name: Compare with main
+        continue-on-error: true # the comment goes out without the comparison
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # main's completed push and schedule runs (not workflow_dispatch, which may test another
+          # libuvc): the base commit's first, then the latest ones.
+          runs() {
+            gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=main&status=completed&per_page=10$1" \
+              --jq '.workflow_runs[] | select(.event == "push" or .event == "schedule")
+                    | "\(.id) \(.head_sha) \(.html_url)"'
+          }
+          found=""
+          while read -r id sha url; do
+            rm -rf baseline
+            gh run download "$id" -R "$REPO" -p 'report-*' -D baseline 2>/dev/null || continue
+            ls baseline/*/results.tsv >/dev/null 2>&1 || continue # older runs: no results.tsv
+            found="$id $sha $url"; break
+          done < <(runs "&head_sha=$BASE_SHA"; runs "")
+          if [ -z "$found" ]; then
+            echo "No results from main to compare with (none of its recent runs kept results.tsv)." > diff.md
+            exit 0
+          fi
+          read -r id sha url <<< "$found"
+          python3 -I scripts/report-diff.py baseline reports --base-label "main's run" > changes.md
+          label="main at \`${sha:0:12}\` ([run]($url))"
+          {
+            if [ "$sha" = "$BASE_SHA" ]; then
+              echo "Against $label, this pull request's base."
+            else
+              echo "Against $label: this pull request's base, \`${BASE_SHA:0:12}\`, has no results yet," \
+                "so main's own changes between the two show up here too."
+            fi
+            echo
+            cat changes.md
+          } > diff.md
       - name: Post or update the comment
         env:
           GH_TOKEN: ${{ github.token }}
@@ -158,12 +215,19 @@ jobs:
             echo "$marker"
             echo "libuvc suite results for ${SHA:0:12} ([run]($RUN), job summaries there too)."
             echo
+            echo "### Changes against main"
+            echo
+            if [ -s diff.md ]; then cat diff.md; else echo "No comparison with main: see the run."; fi
+            echo
+            echo "<details><summary>Full results</summary>"
+            echo
             found=0
             for f in reports/*/report.md; do
               [ -f "$f" ] || continue
               found=1; cat "$f"; echo
             done
             [ $found = 1 ] || echo "No report: the libuvc jobs stopped before writing one, see the run."
+            echo "</details>"
           } > body.md
           id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
             --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | tail -n1)

@@ -5,7 +5,8 @@
 #   LIBUVC_REPO / LIBUVC_REF select another repository or branch, tag or ref
 #   (e.g. LIBUVC_REF=pull/336/head); LIBUVC_SRC=DIR tests a local checkout as is.
 #   LIBUVC_TEST_MARKDOWN=FILE appends a Markdown report (e.g. $GITHUB_STEP_SUMMARY), titled
-#   with LIBUVC_TEST_NAME if set.
+#   with LIBUVC_TEST_NAME if set. LIBUVC_TEST_RESULTS=FILE appends the results as tab-separated
+#   records, for scripts/report-diff.py.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -39,8 +40,11 @@ done
 # ---- libuvc source ----
 if [ -n "${LIBUVC_SRC:-}" ]; then
   LIBUVC_DESC="local tree $LIBUVC_SRC"
-  LIBUVC_COMMIT="not a git checkout"
-  [ ! -e "$LIBUVC_SRC/.git" ] || LIBUVC_COMMIT="$(git -C "$LIBUVC_SRC" log -1 --format='%h %s')"
+  LIBUVC_COMMIT="not a git checkout"; LIBUVC_SHA=""
+  if [ -e "$LIBUVC_SRC/.git" ]; then
+    LIBUVC_COMMIT="$(git -C "$LIBUVC_SRC" log -1 --format='%h %s')"
+    LIBUVC_SHA="$(git -C "$LIBUVC_SRC" rev-parse HEAD)"
+  fi
 else
   LIBUVC_SRC="$ROOT/target/libuvc-src"
   LIBUVC_REPO="${LIBUVC_REPO:-https://github.com/libuvc/libuvc}"
@@ -59,6 +63,7 @@ else
     echo "cannot fetch $LIBUVC_DESC" >&2; exit 2
   fi
   LIBUVC_COMMIT="$(lgit log -1 --format='%h %s')"
+  LIBUVC_SHA="$(lgit rev-parse HEAD)"
 fi
 LIBUVC_SRC="$(cd "$LIBUVC_SRC" && pwd)"
 echo "libuvc: $LIBUVC_DESC at $LIBUVC_COMMIT"
@@ -98,6 +103,20 @@ cc -g -O1 -Wall -Wextra ${LIBUVC_TEST_CFLAGS:-} -o "$OUT/api_test" "$ROOT/tests/
   $(pkg-config --cflags --libs libjpeg libusb-1.0) -lpthread ${WEAK[@]+"${WEAK[@]}"}
 
 # ---- runner ----
+# Exit status: 1 failed check, 2 setup error, 3 api_test watchdog (hang), 86 sanitizer error
+# (scripts/libuvc-asan.sh), 124 timeout, 128+N signal N.
+status() {
+  case $1 in
+    3) echo "3 (hang, watchdog)" ;; 86) echo "86 (sanitizer)" ;; 124) echo "124 (timeout)" ;; 134) echo "134 (SIGABRT)" ;;
+    136) echo "136 (SIGFPE)" ;; 139) echo "139 (SIGSEGV)" ;; *) echo "$1" ;;
+  esac
+}
+# LIBUVC_TEST_RESULTS records, tab-separated (read by scripts/report-diff.py):
+#   suite NAME | libuvc REPO SHA DESCRIPTION | case NAME VERDICT EXIT-STATUS
+# and from scripts/gcov-summary.py --results: coverage FILE METRIC COVERED TOTAL
+result() { [ -z "${LIBUVC_TEST_RESULTS:-}" ] || { local IFS=$'\t'; echo "$*" >> "$LIBUVC_TEST_RESULTS"; }; }
+result suite "${LIBUVC_TEST_NAME:-}"
+result libuvc "${LIBUVC_REPO:-}" "$LIBUVC_SHA" "$LIBUVC_DESC at $LIBUVC_COMMIT"
 PASS=0; FAIL=0; XFAIL=0
 FAILED=() # "name rc" of failed cases
 BUGS=(); FIXED=() # "name|reference" of known libuvc bugs: still failing / passing now
@@ -146,6 +165,7 @@ run_case() {
       elif [ $clean = 1 ] || [ -n "${BUG_CRASH:-}" ]; then verdict=XFAIL; fi ;;
     *) echo "run_case $name: bad EXPECT $expect" >&2; exit 2 ;;
   esac
+  result case "$name" $verdict "$(status $rc)"
   local summary; summary=$({ grep -E '^RESULT|^devices:' "$TMP" || true; } | tr '\n' ' ')
   case $verdict in
     PASS) PASS=$((PASS + 1)); echo "PASS $name (${secs}s) $summary" ;;
@@ -555,14 +575,6 @@ if [ ${#FIXED[@]} -gt 0 ]; then
 fi
 
 # ---- Markdown report ----
-# Exit status: 1 failed check, 2 setup error, 3 api_test watchdog (hang), 86 sanitizer error
-# (scripts/libuvc-asan.sh), 124 timeout, 128+N signal N.
-status() {
-  case $1 in
-    3) echo "3 (hang, watchdog)" ;; 86) echo "86 (sanitizer)" ;; 124) echo "124 (timeout)" ;; 134) echo "134 (SIGABRT)" ;;
-    136) echo "136 (SIGFPE)" ;; 139) echo "139 (SIGSEGV)" ;; *) echo "$1" ;;
-  esac
-}
 table() { # "name rc"...
   echo "| case | exit status |"; echo "|---|---|"
   local e; for e in "$@"; do echo "| \`${e% *}\` | $(status "${e##* }") |"; done
