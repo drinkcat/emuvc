@@ -162,7 +162,9 @@ run_case() {
     esac
   fi
   if [ $VERBOSE = 1 ]; then sed 's/^/    | /' "$TMP"
-  elif [ $verdict = FAIL ]; then tail -15 "$TMP" | sed 's/^/    | /'
+  elif [ $verdict = FAIL ]; then
+    # The failed checks first (api_test's "FAIL [mode] ..."), which the last lines may not show.
+    { { grep -E '^ *FAIL \[' "$TMP" || true; } | head -10; tail -15 "$TMP"; } | sed 's/^/    | /'
   elif [ $verdict = XFAIL ]; then { grep -E '^ *FAIL|^uvc_' "$TMP" || true; } | head -3 | sed 's/^/    | /'; fi
   CHECK_RE=""; CHECK_NOT_RE=""; EXPECT_RC=""; BUG=""; BUG_CRASH=""; return 0
 }

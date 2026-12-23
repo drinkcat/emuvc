@@ -1,5 +1,7 @@
-# Synthetic camera with asynchronous controls (UVC 1.5 2.4.4): brightness completes 100 ms after
-# SET_CUR; contrast fails 20 ms after SET_CUR with a Control Failure Change ("wrong state").
+# Synthetic camera with asynchronous controls (UVC 1.5 2.4.4): brightness completes 200 ms after
+# SET_CUR; contrast fails 100 ms after SET_CUR with a Control Failure Change ("wrong state").
+# Not shorter: api_test checks GET_CUR and SET_CUR while the control is pending, four requests that
+# take tens of milliseconds on a slow machine.
 # The region of interest control is asynchronous by default.
 [[device]]
 model = "synthetic"
@@ -7,10 +9,10 @@ model = "synthetic"
 [[device.control]]
 entity = 3
 selector = 0x02  # PU_BRIGHTNESS_CONTROL
-async_ms = 100
+async_ms = 200
 
 [[device.control]]
 entity = 3
 selector = 0x03  # PU_CONTRAST_CONTROL
-async_ms = 20
+async_ms = 100
 fail = 0x02      # wrong state
