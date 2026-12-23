@@ -379,3 +379,16 @@ fn ms_os20_descriptor_set() {
     let other = SetupPacket::new(0xc0, cap.vendor_code, 0, 8, 64);
     assert!(host.control(info.id, other, &[], None).is_err());
 }
+
+/// MSXU_CONTROL_METADATA (Microsoft's extension unit, 5 in RGB, 7 in IR): a 4 KB metadata
+/// buffer at most. Windows enables the GET_MAX it reads: with 0xffffffff or 0, Media Foundation
+/// gets no frame from the camera.
+#[test]
+fn msxu_metadata_is_a_few_kb() {
+    let host = host();
+    let info = attach(&host, &DeviceConfig::model("luxvisions-30c9-0052"));
+    for (unit, iface) in [(5, 0), (7, 2)] {
+        let max = uvc_get(&host, info.id, GET_MAX, unit, 0x09, iface, 4).unwrap();
+        assert_eq!(max, [4, 0, 0, 0], "unit {unit}");
+    }
+}
