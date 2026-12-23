@@ -1,6 +1,6 @@
 # Every request of the probe control fails, as when the streaming interface is busy (another process holds
-# it): uvc_get_stream_ctrl_format_size() ignores its failed claim, and usbfs then fails every request to the
-# interface ("submiturb failed, errno=16"). Here they stall.
+# it) and usbfs fails every request to the interface ("submiturb failed, errno=16"). Here they stall.
+# uvc_get_stream_ctrl_format_size() must return the error (it succeeded until libuvc#382).
 [[device]]
 model = "synthetic"
 [[device.fault]]

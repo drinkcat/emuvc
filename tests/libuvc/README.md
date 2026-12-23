@@ -109,7 +109,7 @@ probe length (26, 34 or 48), GET_MIN/MAX/DEF/RES answer, and the negotiated fram
 GET_MIN and GET_MAX. From a ctrl full of leftovers (0xa5 bytes), `uvc_get_stream_ctrl_format_size()` must
 neither send them in SET_CUR(PROBE) (the emulated camera echoes wKeyFrameRate, wPFrameRate, wCompQuality and
 wCompWindowSize) nor return them as negotiated. `leftovers`, explicit, runs only this check, for devices
-that fail probe requests (`configs/probe-*-stall.toml`), whose other `negotiate` checks would fail too. `still` checks that a method 2 trigger yields exactly one frame of the
+that fail probe requests (`configs/probe-*-stall.toml`), whose other `negotiate` checks would fail too. `claimbusy`, explicit, with `EMUVC_LIBUSB_FAIL=claim_interface=busy@2`: the claim of the streaming interface fails, and `uvc_get_stream_ctrl_format_size()` must return Busy, then succeed once the claim does. `still` checks that a method 2 trigger yields exactly one frame of the
 still size before video frames resume.
 `autoupdate`, explicit, switches each automatic mode on in turn (AE, auto focus, auto white balance, auto hue,
 auto contrast), the others off, when the control it drives is autoupdate (GET_INFO D3). The camera must
