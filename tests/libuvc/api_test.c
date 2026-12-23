@@ -12,7 +12,7 @@
  * or an API accepting something it must reject.
  * Prints one "RESULT mode=.. ok=.. soft=.. fail=.. [..]" per mode; exit 0 unless some fail > 0. */
 #define _GNU_SOURCE
-#include <libusb-1.0/libusb.h>
+#include <libusb.h>
 #include <libuvc/libuvc.h>
 #include <libuvc/libuvc_internal.h>
 #include <jpeglib.h>
@@ -2024,6 +2024,10 @@ static void mode_wraptwice(void) {
 }
 
 /* ================= main ================= */
+static long ms_between(const struct timespec *a, const struct timespec *b) {
+  return (long)(b->tv_sec - a->tv_sec) * 1000 + (b->tv_nsec - a->tv_nsec) / 1000000;
+}
+
 typedef void (*mode_fn)(void);
 static const struct { const char *name; mode_fn fn; int not_in_all; } MODES[] = {
   {"info", mode_info, 0}, {"controls", mode_controls, 0}, {"convert", mode_convert, 0}, {"poll", mode_poll, 0},
@@ -2075,12 +2079,17 @@ int main(int argc, char **argv) {
         continue;
       }
       dev = NULL; devh = NULL;
+      struct timespec t0, t1, t2;
+      clock_gettime(CLOCK_MONOTONIC, &t0);
       alarm(45);
       MODES[k].fn();
       alarm(0);
+      clock_gettime(CLOCK_MONOTONIC, &t1);
       if (devh) uvc_close(devh);
       if (dev) uvc_unref_device(dev);
       uvc_exit(ctx);
+      clock_gettime(CLOCK_MONOTONIC, &t2);
+      printf("  time: %ld ms, close and exit %ld ms\n", ms_between(&t0, &t1), ms_between(&t1, &t2));
       printf("RESULT mode=%s ok=%d soft=%d fail=%d\n", cur_mode, n_ok, n_soft, n_fail);
       if (n_fail) rc = 1;
       fflush(stdout);

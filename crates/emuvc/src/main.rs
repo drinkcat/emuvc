@@ -113,7 +113,8 @@ enum Cmd {
         clock_hz: Option<u32>,
         file: PathBuf,
     },
-    /// Run a program against emulated devices (LD_PRELOADs the libusb shim).
+    /// Run a program against emulated devices (LD_PRELOADs the libusb shim; on macOS, puts it first
+    /// in DYLD_LIBRARY_PATH as libusb-1.0.0.dylib).
     Run {
         /// Device model (repeat for several; `generic:FILE` for a dump).
         #[arg(short, long)]
@@ -124,7 +125,7 @@ enum Cmd {
         /// realtime or virtual.
         #[arg(long)]
         clock: Option<String>,
-        /// Path to libemuvc_libusb.so (default: next to this binary).
+        /// Path to libemuvc_libusb.so (libemuvc_libusb.dylib on macOS; default: next to this binary).
         #[arg(long)]
         shim: Option<PathBuf>,
         #[arg(trailing_var_arg = true, required = true)]
@@ -397,7 +398,11 @@ fn run(
         Some(s) => s,
         None => std::env::current_exe()
             .map_err(|e| e.to_string())?
-            .with_file_name("libemuvc_libusb.so"),
+            .with_file_name(if cfg!(target_os = "macos") {
+                "libemuvc_libusb.dylib"
+            } else {
+                "libemuvc_libusb.so"
+            }),
     };
     if !shim.exists() {
         return Err(format!(
@@ -408,11 +413,6 @@ fn run(
     let shim = shim.canonicalize().map_err(|e| e.to_string())?;
     let mut cmd = std::process::Command::new(&command[0]);
     cmd.args(&command[1..]);
-    let preload = match std::env::var("LD_PRELOAD") {
-        Ok(p) if !p.is_empty() => format!("{}:{p}", shim.display()),
-        _ => shim.display().to_string(),
-    };
-    cmd.env("LD_PRELOAD", preload);
     if !device.is_empty() {
         cmd.env("EMUVC_DEVICE", device.join(","));
     }
@@ -422,7 +422,50 @@ fn run(
     if let Some(c) = clock {
         cmd.env("EMUVC_CLOCK", c);
     }
-    Err(format!("{}: {}", command[0], cmd.exec()))
+    exec_with_shim(cmd, &shim, &command[0])
+}
+
+/// Runs `cmd` with the shim preloaded, in place of this process.
+#[cfg(not(target_os = "macos"))]
+fn exec_with_shim(
+    mut cmd: std::process::Command,
+    shim: &std::path::Path,
+    name: &str,
+) -> Result<(), String> {
+    let preload = match std::env::var("LD_PRELOAD") {
+        Ok(p) if !p.is_empty() => format!("{}:{p}", shim.display()),
+        _ => shim.display().to_string(),
+    };
+    cmd.env("LD_PRELOAD", preload);
+    Err(format!("{name}: {}", cmd.exec()))
+}
+
+/// macOS binds a program's libusb calls to libusb-1.0.0.dylib by name (two-level namespace), so
+/// preloading the shim (DYLD_INSERT_LIBRARIES) would not replace them. dyld looks for a library's
+/// file name in DYLD_LIBRARY_PATH first, whatever its full path: link the shim under that name in a
+/// directory of its own, first there, and run `cmd` in place of this process. macOS drops DYLD_*
+/// variables for its own protected programs (/usr/bin, /bin/sh...), so a shell script in between
+/// loses it.
+#[cfg(target_os = "macos")]
+fn exec_with_shim(
+    mut cmd: std::process::Command,
+    shim: &std::path::Path,
+    name: &str,
+) -> Result<(), String> {
+    let dir = shim.with_file_name("emuvc-shim");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let lib = dir.join("libusb-1.0.0.dylib");
+    let _ = std::fs::remove_file(&lib);
+    std::os::unix::fs::symlink(shim, &lib).map_err(|e| format!("{}: {e}", lib.display()))?;
+    let mut path = vec![dir];
+    path.extend(std::env::split_paths(
+        &std::env::var_os("DYLD_LIBRARY_PATH").unwrap_or_default(),
+    ));
+    cmd.env(
+        "DYLD_LIBRARY_PATH",
+        std::env::join_paths(path).map_err(|e| e.to_string())?,
+    );
+    Err(format!("{name}: {}", cmd.exec()))
 }
 
 fn usbip(
