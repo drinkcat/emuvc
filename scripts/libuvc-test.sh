@@ -232,11 +232,10 @@ BUG="libuvc PR #381: uvc_stream_start() sizes packets from the first endpoint wi
   CHECK_RE='start streaming .* 4096 bytes/payload' run_case ss-still-endpoint-first bug EMUVC_CONFIG="$CFG/ss-still-endpoint-first.toml" -- \
   -f yuyv -s 640x480 -r 30 -n 30 -t 15
 # Interfaces numbered from 2 (VideoControl 2, VideoStreaming 3): libuvc must use numbers, not positions,
-# to find, claim and address them. The stream, then every control (wIndex holds the VC interface number).
-BUG="libuvc PR #381: libuvc takes interface numbers for positions in the configuration (baInterfaceNr[], ctrl_if.bInterfaceNumber)" \
-  run_case interface-numbers-offset bug EMUVC_CONFIG="$CFG/interface-numbers-offset.toml" -- -f yuyv -s 640x480 -r 30 -n 30 -t 15
-BUG="libuvc PR #381: libuvc takes interface numbers for positions in the configuration (baInterfaceNr[], ctrl_if.bInterfaceNumber)" \
-  CHECK_RE='^RESULT mode=still ' TEST_BIN=api_test run_case api-interface-numbers-offset bug EMUVC_CONFIG="$CFG/interface-numbers-offset.toml" -- info controls still
+# to find, claim and address them (libuvc#381). The stream, then every control (wIndex holds the VC
+# interface number).
+run_case interface-numbers-offset pass EMUVC_CONFIG="$CFG/interface-numbers-offset.toml" -- -f yuyv -s 640x480 -r 30 -n 30 -t 15
+CHECK_RE='^RESULT mode=still ' TEST_BIN=api_test run_case api-interface-numbers-offset pass EMUVC_CONFIG="$CFG/interface-numbers-offset.toml" -- info controls still
 # usbfs's memory limit (the shim's usbfs_memory_mb, 16 MiB by default as on Linux): a submit past it fails with
 # ENOMEM. libuvc submits 100 transfers per stream, and when one fails, it streams on the ones before. Down to
 # 1 MiB, as when other usbfs users hold the rest (libuvc#204): 10 of its isochronous transfers fit (I/O
@@ -351,9 +350,9 @@ BUG="libuvc#302: the second camera of a stereo camera is out of reach (libuvc us
 CHECK_RE='open=0 ' TEST_BIN=api_test run_case api-desc-vc-no-streaming pass EMUVC_CONFIG="$CFG/desc-vc-no-streaming.toml" $V -- open
 # libuvc skips 199e:8201-8208 (The Imaging Source) when listing devices.
 CHECK_RE='devices=0 ' run_api api-skip-199e-8201 EMUVC_CONFIG="$CFG/skip-199e-8201.toml" $V -- open
-# Valid descriptors libuvc rejects (uvcvideo takes both): the camera must open.
-BUG="8-byte input terminal (composite connector): uvc_parse_vc_input_terminal checks the camera terminal size before the type, the camera is refused" \
-  CHECK_RE='open=0 ' TEST_BIN=api_test run_case api-desc-composite-input bug EMUVC_CONFIG="$CFG/desc-composite-input.toml" $V -- open
+# An 8-byte input terminal (composite connector), valid: the camera must open (libuvc#380).
+CHECK_RE='open=0 ' TEST_BIN=api_test run_case api-desc-composite-input pass EMUVC_CONFIG="$CFG/desc-composite-input.toml" $V -- open
+# Valid descriptors libuvc rejects (uvcvideo takes them): the camera must open.
 BUG="bcdUVC 0x0101: uvc_open fails with UVC_ERROR_NOT_SUPPORTED" \
   CHECK_RE='open=0 ' TEST_BIN=api_test run_case api-desc-bcduvc-0101 bug EMUVC_CONFIG="$CFG/desc-bcduvc-0101.toml" $V -- open
 # The class-specific VS descriptors after the bulk endpoint (Ecamm Pico iMage): libusb hands them over as
