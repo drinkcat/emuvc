@@ -34,6 +34,7 @@ extern void uvc_print_frameformats(uvc_device_handle_t *devh); /* exported, not 
 /* ---- bookkeeping ---- */
 static int n_ok, n_soft, n_fail;
 static int opt_vid, opt_pid, opt_index, opt_ms = 1000, opt_lenient, opt_leave_open;
+static int opt_hold_ms; /* -H: negclose stays this long after closing */
 static const char *opt_wrap_path; /* -w: a device node, for wraptwice */
 static int opt_short; /* -s: every control reply is short, so every typed control must fail */
 /* Newer than some libuvc refs the suite can test (LIBUVC_REF): called only when present. */
@@ -1828,6 +1829,29 @@ static void mode_framedesc(void) {
   uvc_stream_close(s);
 }
 
+/* Negotiate without streaming, then close (libuvc#389). Negotiation claims the streaming interface, which
+ * uvc_close() must release too, and before the control interface: Linux's uvcvideo claims a camera's
+ * streaming interfaces when it binds its control one. The shim reports a camera that the kernel driver
+ * doesn't get back ("camera not given back"). With -H MS the process stays MS ms after the close ("HOLD"),
+ * for another program to check that the camera is back then, and not only once this process exits. */
+static void mode_negclose(void) {
+  expect(open_device() == 0, "open device");
+  if (!devh) return;
+  const uvc_format_desc_t *f = uvc_get_format_descs(devh);
+  const uvc_frame_desc_t *fr = f ? smallest_frame(f) : NULL;
+  if (!fr) { expect(0, "no format"); return; }
+  uvc_stream_ctrl_t c;
+  uvc_error_t e = uvc_get_stream_ctrl_format_size(devh, &c, fmt_of(f), fr->wWidth, fr->wHeight, 0);
+  expect(e == UVC_SUCCESS, "%ux%u negotiated: %s", fr->wWidth, fr->wHeight, uvc_strerror(e));
+  uvc_close(devh);
+  devh = NULL;
+  if (opt_hold_ms > 0) {
+    printf("HOLD closed, %d ms\n", opt_hold_ms);
+    fflush(stdout);
+    usleep(opt_hold_ms * 1000);
+  }
+}
+
 static void mode_negotiate(void) {
   expect(open_device() == 0, "open device");
   if (!devh) return;
@@ -2277,12 +2301,13 @@ static const struct { const char *name; mode_fn fn; int not_in_all; } MODES[] = 
   {"leftovers", mode_leftovers, 1}, /* explicit only: negotiate runs it too */
   {"claimbusy", mode_claimbusy, 1}, /* explicit only: needs EMUVC_LIBUSB_FAIL=claim_interface=busy@2 */
   {"framedesc", mode_framedesc, 1}, /* explicit only: needs libuvc#384 */
+  {"negclose", mode_negclose, 1},   /* explicit only: what it checks is the shim's report at close */
   {"autoupdate", mode_autoupdate, 1}, /* explicit only: needs a camera whose auto modes move */
   {"wraptwice", mode_wraptwice, 1}, /* explicit only: needs a real device node (-w) */
 };
 
 static void usage(void) {
-  fprintf(stderr, "usage: api_test [-d VID:PID] [-n INDEX] [-m STATUS_WAIT_MS] [-l] [-s] [-x] [-w PATH] MODE...\n  modes: info controls convert poll still multi status async negotiate wrap open absent soak pair stereo stillbig restream repoll midstop rate leftovers claimbusy framedesc autoupdate wraptwice all\n");
+  fprintf(stderr, "usage: api_test [-d VID:PID] [-n INDEX] [-m STATUS_WAIT_MS] [-l] [-s] [-x] [-w PATH] [-H MS] MODE...\n  modes: info controls convert poll still multi status async negotiate wrap open absent soak pair stereo stillbig restream repoll midstop rate leftovers claimbusy framedesc negclose autoupdate wraptwice all\n");
 }
 
 int main(int argc, char **argv) {
@@ -2295,6 +2320,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "-s")) opt_short = 1;
     else if (!strcmp(argv[i], "-x")) opt_leave_open = 1;
     else if (!strcmp(argv[i], "-w") && i + 1 < argc) opt_wrap_path = argv[++i];
+    else if (!strcmp(argv[i], "-H") && i + 1 < argc) opt_hold_ms = atoi(argv[++i]);
     else if (argv[i][0] != '-' && nm < 16) modes[nm++] = argv[i];
     else { usage(); return 2; }
   }
