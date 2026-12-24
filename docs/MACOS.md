@@ -49,3 +49,26 @@ it may fail without failing the workflow while we learn what works on a runner.
 - macOS's camera driver holds UVC interfaces. libusb detaches it only for root (or the
   `com.apple.vm.device-access` entitlement), and libuvc's `uvc_open` gives up when the detach
   fails.
+
+### AVFoundation
+
+The same script also streams through macOS's own camera stack: `tests/macos/avf_capture.swift`
+(built with `swiftc` from Xcode's command line tools) captures with AVFoundation and reads each
+frame's stamp, so frames are checked as `stream_test` checks them, from the same luma decoding.
+
+- The camera permission (TCC) is asked of the user in a dialog, which a runner has nobody to
+  answer: AVFoundation then streams nothing. The runner's provisioning lets root write the TCC
+  databases, so the script grants `kTCCServiceCamera` to the tool and every process above it
+  (`bash`, `Runner.Worker`...): only on a throwaway Mac. A command line tool also needs an
+  embedded `Info.plist` with `NSCameraUsageDescription`, or macOS kills it when it asks.
+- AVFoundation names formats by what it delivers, not by the camera's format: YUYV is `'yuvs'`,
+  NV12 and MJPEG (which macOS decodes) are both `'420v'`, so a camera with MJPEG alone (`1-3`)
+  tells them apart. emuvc's H.264 is listed as `'2vuy'` and streams nothing: its frames carry a
+  stamp, not a picture.
+- AVFoundation runs as the user; libuvc, which must detach macOS's driver, runs as root after it.
+- Frames come in bursts over USB/IP, and a stream's start can stutter: the tool skips 10 frames,
+  then allows two missing stamps in a row, as `stream_test --max-gaps 2` does. The first stream
+  after macOS enumerates the camera also loses 5 to 8 frames around the tenth, so it is a warm-up
+  that decides nothing.
+- After libuvc's root streams the script captures again: libuvc detached macOS's driver, and
+  closing the camera must give it back.
