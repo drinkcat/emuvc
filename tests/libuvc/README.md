@@ -88,7 +88,9 @@ smallest uncompressed frame size, then gives it the largest with `uvc_stream_ctr
 each size (libuvc PR #385: the frame buffers must follow; it checks their size before each restart, so that
 libuvc fails cleanly instead of overflowing them; polls without a frame are skipped); `repoll`, explicit too, stops a
 polled stream and starts it again, and every poll must return a frame (libuvc restarts the frame sequence at 1, but
-compares it with the previous run's); `rate`, explicit too, polls for 3 s at the
+compares it with the previous run's); `midstop`, explicit too, stops the largest uncompressed stream after
+varied delays, which land in the middle of a frame, and starts it again: the callback must only receive whole frames
+(libuvc PR #392: libuvc kept the half frame and continued it, or handed it out); `rate`, explicit too, polls for 3 s at the
 camera's rate with an instant consumer and allows 2% of libuvc's frames not handed over, on the real-time
 clock; `wraptwice`, explicit too, calls `uvc_wrap()` twice on one descriptor of the device node `-w PATH`, which only means
 something through the kernel's usbfs: the USB/IP VM test runs it). It discovers

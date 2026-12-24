@@ -1334,6 +1334,80 @@ static void mode_repoll(void) {
   uvc_stream_close(st);
 }
 
+/* ================= midstop ================= */
+/* Stop a stream in the middle of a frame and start it again: every frame the callback receives must
+ * be whole. libuvc kept what it had received of the interrupted frame (got_bytes, meta_got_bytes):
+ * the next run's first frame was written after that half, or, with the other frame ID, the half
+ * was handed out as a frame of its own (libuvc PR #392). The largest uncompressed frame takes most
+ * of each frame interval to send, so stops after varied delays land in the middle of one; a stop
+ * did if libuvc holds part of a frame afterwards. The callback, not polling: after a restart,
+ * polling skips the frames numbered up to the last one it returned (`repoll`), the half one too.
+ * Not part of `all`. */
+static pthread_mutex_t midstop_lock = PTHREAD_MUTEX_INITIALIZER;
+static size_t midstop_want;
+static int midstop_frames, midstop_bad;
+
+static void midstop_cb(uvc_frame_t *fp, void *ptr) {
+  (void)ptr;
+  pthread_mutex_lock(&midstop_lock);
+  midstop_frames++;
+  if (fp->data_bytes != midstop_want) {
+    if (midstop_bad++ < 4) printf("  frame of %zu bytes (want %zu)\n", fp->data_bytes, midstop_want);
+  }
+  pthread_mutex_unlock(&midstop_lock);
+}
+
+static int midstop_count(void) {
+  pthread_mutex_lock(&midstop_lock);
+  int n = midstop_frames;
+  pthread_mutex_unlock(&midstop_lock);
+  return n;
+}
+
+static void mode_midstop(void) {
+  expect(open_device() == 0, "open device");
+  if (!devh) return;
+  for (const uvc_format_desc_t *f = uvc_get_format_descs(devh); f; f = f->next) {
+    if (f->bDescriptorSubtype != UVC_VS_FORMAT_UNCOMPRESSED || !f->bBitsPerPixel || fmt_of(f) == UVC_FRAME_FORMAT_UNKNOWN)
+      continue;
+    const uvc_frame_desc_t *large = NULL;
+    for (const uvc_frame_desc_t *fr = f->frame_descs; fr; fr = fr->next)
+      if (!large || (uint32_t)fr->wWidth * fr->wHeight > (uint32_t)large->wWidth * large->wHeight) large = fr;
+    if (!large) continue;
+    uvc_stream_ctrl_t c;
+    uvc_stream_handle_t *st;
+    if (soft(ctrl_for(f, large, default_interval(large), &c)) < 0) return;
+    if (soft(uvc_stream_open_ctrl(devh, &st, &c)) < 0) return;
+    pthread_mutex_lock(&midstop_lock);
+    midstop_want = (size_t)large->wWidth * large->wHeight * f->bBitsPerPixel / 8;
+    midstop_frames = midstop_bad = 0;
+    pthread_mutex_unlock(&midstop_lock);
+    int runs = 0, mid = 0;
+    for (int run = 0; run < 8; run++) {
+      if (soft(uvc_stream_start(st, midstop_cb, NULL, 0)) < 0) break;
+      runs++;
+      /* 3 frames, so that the run gets past whatever the restart does, then stop 3 to 31 ms later. */
+      int base = midstop_count();
+      for (int i = 0; i < 200 && midstop_count() < base + 3; i++) usleep(10000);
+      usleep(3000 + 4000 * run);
+      uvc_stream_stop(st);
+      if (st->got_bytes) mid++;
+    }
+    uvc_stream_close(st);
+    pthread_mutex_lock(&midstop_lock);
+    int frames = midstop_frames, bad = midstop_bad;
+    pthread_mutex_unlock(&midstop_lock);
+    printf("  %ux%u (%zu bytes): %d runs, %d stopped mid-frame, %d frames, %d not whole\n", large->wWidth, large->wHeight,
+           midstop_want, runs, mid, frames, bad);
+    expect(runs == 8, "8 runs started (%d)", runs);
+    expect(mid > 0, "a stop lands in the middle of a frame (%d of %d)", mid, runs);
+    expect(frames >= 3 * runs, "3 frames per run (%d in %d runs)", frames, runs);
+    expect(bad == 0, "every frame whole after a stop mid-frame (%d of %d not)", bad, frames);
+    return;
+  }
+  expect(0, "no uncompressed format");
+}
+
 /* ================= multi ================= */
 static void mode_multi(void) {
   expect(open_device() == 0, "open device");
@@ -2086,6 +2160,7 @@ static const struct { const char *name; mode_fn fn; int not_in_all; } MODES[] = 
   {"stillbig", mode_stillbig, 1}, /* explicit only: libuvc cuts such stills (libuvc#256) */
   {"restream", mode_restream, 1}, /* explicit only: libuvc's buffers keep the size at open (libuvc PR #385) */
   {"repoll", mode_repoll, 1},     /* explicit only: libuvc returns no frame after a restart */
+  {"midstop", mode_midstop, 1},   /* explicit only: libuvc keeps half a frame across a restart */
   {"rate", mode_rate, 1},         /* explicit only: needs the real-time clock */
   {"leftovers", mode_leftovers, 1}, /* explicit only: negotiate runs it too */
   {"claimbusy", mode_claimbusy, 1}, /* explicit only: needs EMUVC_LIBUSB_FAIL=claim_interface=busy@2 */
@@ -2094,7 +2169,7 @@ static const struct { const char *name; mode_fn fn; int not_in_all; } MODES[] = 
 };
 
 static void usage(void) {
-  fprintf(stderr, "usage: api_test [-d VID:PID] [-n INDEX] [-m STATUS_WAIT_MS] [-l] [-s] [-x] [-w PATH] MODE...\n  modes: info controls convert poll still multi status async negotiate wrap open absent soak pair stereo stillbig restream repoll rate leftovers autoupdate wraptwice all\n");
+  fprintf(stderr, "usage: api_test [-d VID:PID] [-n INDEX] [-m STATUS_WAIT_MS] [-l] [-s] [-x] [-w PATH] MODE...\n  modes: info controls convert poll still multi status async negotiate wrap open absent soak pair stereo stillbig restream repoll midstop rate leftovers autoupdate wraptwice all\n");
 }
 
 int main(int argc, char **argv) {
