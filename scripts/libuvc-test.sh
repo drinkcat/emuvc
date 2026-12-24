@@ -433,6 +433,9 @@ BUG="libuvc PR #385: uvc_stream_ctrl() keeps the frame buffers uvc_stream_open_c
 # Stop a polled stream and start it again: the first polls must return frames.
 BUG="after uvc_stream_stop() and uvc_stream_start(), uvc_stream_get_frame() returns no frame until the new run's frame sequence (restarted at 1) passes the last one it returned" \
   CHECK_RE='^RESULT mode=repoll ' TEST_BIN=api_test run_case api-repoll bug EMUVC_CONFIG="$CFG/synthetic-default.toml" $V -- repoll
+# Stop a stream in the middle of a frame and start it again: the callback must get whole frames only.
+BUG="libuvc PR #392: a stream stopped in the middle of a frame keeps that half (got_bytes), and the next run continues it or hands it out" \
+  CHECK_RE='^RESULT mode=midstop ' TEST_BIN=api_test run_case api-midstop bug EMUVC_CONFIG="$CFG/synthetic-default.toml" $V -- midstop
 
 # Asynchronous controls (UVC 1.5 2.4.4): completions and a Control Failure Change reach the status callback.
 CHECK_RE='async_ok=[2-9] async_failed=1' run_api api-async-completion EMUVC_CONFIG="$CFG/synthetic-async.toml" -- async
