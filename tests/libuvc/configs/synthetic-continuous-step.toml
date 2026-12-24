@@ -1,0 +1,5 @@
+# Continuous frame intervals from 333333 to 1333332 (30 to 7.5 fps) in steps of 333333: an interval
+# between two steps isn't offered.
+[[device]]
+model = "synthetic"
+synthetic = { continuous = true, intervals = [333333, 1333332], interval_step = 333333 }

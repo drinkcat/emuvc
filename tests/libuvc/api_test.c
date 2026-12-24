@@ -40,6 +40,8 @@ static int opt_short; /* -s: every control reply is short, so every typed contro
 extern uvc_error_t uvc_get_power_mode_bitmap(uvc_device_handle_t *devh, uint8_t *bitmap,
                                              enum uvc_req_code req_code) __attribute__((weak));
 extern int uvc_get_control_interface(uvc_device_t *dev) __attribute__((weak));
+extern uvc_error_t uvc_get_stream_ctrl_frame_desc(uvc_device_handle_t *devh, uvc_stream_ctrl_t *ctrl,
+                                                  const uvc_frame_desc_t *frame, uint32_t interval) __attribute__((weak));
 static int must_fail; /* absent mode: the typed controls of a unit the device lacks must fail */
 static const char *cur_mode = "";
 
@@ -1716,6 +1718,116 @@ static void mode_claimbusy(void) {
   expect(e == UVC_SUCCESS, "%ux%u once the interface is free: %s", fr->wWidth, fr->wHeight, uvc_strerror(e));
 }
 
+/* ================= framedesc ================= */
+/* uvc_get_stream_ctrl_frame_desc() (libuvc#384) negotiates a given frame descriptor at a given interval, in
+ * 100 ns units: what uvc_get_stream_ctrl_format_size() can't ask for, with whole frames per second (416667
+ * and 417083 are both 23, libuvc#297) and the first descriptor of a size (a format can list a size twice).
+ * Every descriptor at each listed interval (a range: its ends and a step in) must negotiate to its own
+ * indices and that interval, 0 to its default; an interval it doesn't offer is INVALID_MODE, NULL
+ * INVALID_PARAM. Then a stream on a descriptor the old function can't reach: one that repeats an earlier
+ * size of its format, else the last of the first format, at its last interval. */
+static int interval_listed(const uvc_frame_desc_t *fr, uint32_t iv) {
+  for (const uint32_t *p = fr->intervals; p && *p; p++) if (*p == iv) return 1;
+  return 0;
+}
+
+static void framedesc_one(const uvc_format_desc_t *f, const uvc_frame_desc_t *fr, uint32_t iv) {
+  uvc_stream_ctrl_t c;
+  memset(&c, 0xa5, sizeof c);
+  uvc_error_t e = uvc_get_stream_ctrl_frame_desc(devh, &c, fr, iv);
+  uint32_t want = iv ? iv : fr->dwDefaultFrameInterval;
+  expect(e == UVC_SUCCESS, "format %u frame %u (%ux%u) at %u: %s", f->bFormatIndex, fr->bFrameIndex, fr->wWidth,
+         fr->wHeight, iv, uvc_strerror(e));
+  if (e != UVC_SUCCESS) return;
+  expect(c.bInterfaceNumber == f->parent->bInterfaceNumber && c.bFormatIndex == f->bFormatIndex
+             && c.bFrameIndex == fr->bFrameIndex,
+         "format %u frame %u at %u: negotiated interface %u, format %u, frame %u", f->bFormatIndex, fr->bFrameIndex, iv,
+         c.bInterfaceNumber, c.bFormatIndex, c.bFrameIndex);
+  expect(!want || c.dwFrameInterval == want, "format %u frame %u at %u: interval %u, not %u", f->bFormatIndex, fr->bFrameIndex,
+         iv, c.dwFrameInterval, want);
+}
+
+static void framedesc_rejected(const uvc_frame_desc_t *fr, uint32_t iv, const char *what) {
+  uvc_stream_ctrl_t c;
+  uvc_error_t e = uvc_get_stream_ctrl_frame_desc(devh, &c, fr, iv);
+  expect_api(e == UVC_ERROR_INVALID_MODE, "frame %u (%ux%u): %s %u: %s, not Invalid mode", fr->bFrameIndex, fr->wWidth,
+             fr->wHeight, what, iv, uvc_strerror(e));
+}
+
+static void mode_framedesc(void) {
+  if (!uvc_get_stream_ctrl_frame_desc) {
+    expect_api(0, "uvc_get_stream_ctrl_frame_desc() isn't in this libuvc (libuvc#384)");
+    return;
+  }
+  expect(open_device() == 0, "open device");
+  if (!devh) return;
+  uvc_stream_ctrl_t c;
+  expect_api(uvc_get_stream_ctrl_frame_desc(devh, &c, NULL, 0) == UVC_ERROR_INVALID_PARAM, "NULL frame rejected");
+  const uvc_format_desc_t *sf = NULL;
+  const uvc_frame_desc_t *sfr = NULL;
+  int repeated = 0;
+  for (const uvc_format_desc_t *f = uvc_get_format_descs(devh); f; f = f->next) {
+    if (fmt_of(f) == UVC_FRAME_FORMAT_UNKNOWN) continue; /* unknown GUID: streaming it is refused */
+    for (const uvc_frame_desc_t *fr = f->frame_descs; fr; fr = fr->next) {
+      int dup = 0;
+      for (const uvc_frame_desc_t *o = f->frame_descs; o != fr; o = o->next)
+        if (o->wWidth == fr->wWidth && o->wHeight == fr->wHeight) dup = 1;
+      if (dup) {
+        uvc_error_t e = uvc_get_stream_ctrl_format_size(devh, &c, fmt_of(f), fr->wWidth, fr->wHeight, 0);
+        printf("  format %u frame %u repeats %ux%u: uvc_get_stream_ctrl_format_size() negotiates frame %u (%s)\n",
+               f->bFormatIndex, fr->bFrameIndex, fr->wWidth, fr->wHeight, e == UVC_SUCCESS ? c.bFrameIndex : 0,
+               uvc_strerror(e));
+      }
+      if (!sf || (!repeated && (dup || sf == f))) { sf = f; sfr = fr; repeated = dup; }
+      framedesc_one(f, fr, 0);
+      if (fr->intervals) {
+        for (const uint32_t *iv = fr->intervals; *iv; iv++) framedesc_one(f, fr, *iv);
+        uint32_t off = fr->intervals[0] + 1;
+        while (interval_listed(fr, off)) off++;
+        framedesc_rejected(fr, off, "unlisted interval");
+      } else {
+        uint32_t span = fr->dwMaxFrameInterval - fr->dwMinFrameInterval, step = fr->dwFrameIntervalStep;
+        framedesc_one(f, fr, fr->dwMinFrameInterval);
+        if (!step || span % step == 0) framedesc_one(f, fr, fr->dwMaxFrameInterval); /* else max is off-step */
+        if (step > 1 && span / step >= 2) framedesc_one(f, fr, fr->dwMinFrameInterval + step);
+        if (fr->dwMinFrameInterval > 1) framedesc_rejected(fr, fr->dwMinFrameInterval - 1, "below the range");
+        framedesc_rejected(fr, fr->dwMaxFrameInterval + 1, "above the range");
+        if (step > 1 && span > step) framedesc_rejected(fr, fr->dwMinFrameInterval + step / 2, "off-step interval");
+      }
+    }
+  }
+  if (!sfr) { expect(0, "no format"); return; }
+  uint32_t iv = sfr->dwMaxFrameInterval;
+  if (sfr->intervals) for (const uint32_t *p = sfr->intervals; *p; p++) iv = *p;
+  if (!iv) iv = sfr->dwDefaultFrameInterval;
+  printf("  stream: format %u frame %u (%ux%u%s) at %u\n", sf->bFormatIndex, sfr->bFrameIndex, sfr->wWidth,
+         sfr->wHeight, repeated ? ", a repeated size" : "", iv);
+  uvc_error_t e = uvc_get_stream_ctrl_frame_desc(devh, &c, sfr, iv);
+  expect(e == UVC_SUCCESS, "stream negotiation: %s", uvc_strerror(e));
+  if (e != UVC_SUCCESS) return;
+  uvc_stream_handle_t *s = NULL;
+  expect(uvc_stream_open_ctrl(devh, &s, &c) == UVC_SUCCESS && s, "stream open");
+  if (!s) return;
+  uvc_stream_ctrl_t cur;
+  expect(uvc_stream_get_current_ctrl(s, &cur) == UVC_SUCCESS && cur.bFormatIndex == sf->bFormatIndex
+             && cur.bFrameIndex == sfr->bFrameIndex && cur.dwFrameInterval == iv,
+         "committed format %u frame %u at %u", cur.bFormatIndex, cur.bFrameIndex, cur.dwFrameInterval);
+  expect(uvc_stream_start(s, NULL, NULL, 0) == UVC_SUCCESS, "start");
+  int got = 0;
+  for (int i = 0; i < 3; i++) {
+    uvc_frame_t *fp = NULL;
+    e = uvc_stream_get_frame(s, &fp, opt_lenient ? 300000 : 2000000);
+    expect(e == UVC_SUCCESS && fp && fp->data_bytes > 0, "get_frame: %s", uvc_strerror(e));
+    if (e == UVC_SUCCESS && fp) {
+      got++;
+      expect(fp->width == sfr->wWidth && fp->height == sfr->wHeight, "frame %ux%u, not %ux%u", fp->width, fp->height,
+             sfr->wWidth, sfr->wHeight);
+    }
+  }
+  printf("RESULT_EXTRA frames=%d\n", got);
+  uvc_stream_close(s);
+}
+
 static void mode_negotiate(void) {
   expect(open_device() == 0, "open device");
   if (!devh) return;
@@ -2164,12 +2276,13 @@ static const struct { const char *name; mode_fn fn; int not_in_all; } MODES[] = 
   {"rate", mode_rate, 1},         /* explicit only: needs the real-time clock */
   {"leftovers", mode_leftovers, 1}, /* explicit only: negotiate runs it too */
   {"claimbusy", mode_claimbusy, 1}, /* explicit only: needs EMUVC_LIBUSB_FAIL=claim_interface=busy@2 */
+  {"framedesc", mode_framedesc, 1}, /* explicit only: needs libuvc#384 */
   {"autoupdate", mode_autoupdate, 1}, /* explicit only: needs a camera whose auto modes move */
   {"wraptwice", mode_wraptwice, 1}, /* explicit only: needs a real device node (-w) */
 };
 
 static void usage(void) {
-  fprintf(stderr, "usage: api_test [-d VID:PID] [-n INDEX] [-m STATUS_WAIT_MS] [-l] [-s] [-x] [-w PATH] MODE...\n  modes: info controls convert poll still multi status async negotiate wrap open absent soak pair stereo stillbig restream repoll midstop rate leftovers autoupdate wraptwice all\n");
+  fprintf(stderr, "usage: api_test [-d VID:PID] [-n INDEX] [-m STATUS_WAIT_MS] [-l] [-s] [-x] [-w PATH] MODE...\n  modes: info controls convert poll still multi status async negotiate wrap open absent soak pair stereo stillbig restream repoll midstop rate leftovers claimbusy framedesc autoupdate wraptwice all\n");
 }
 
 int main(int argc, char **argv) {

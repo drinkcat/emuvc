@@ -1,0 +1,8 @@
+# libuvc#384: two YUYV frame descriptors of the same size (bFrameIndex 1 and 2, both 640x480), and the
+# intervals of libuvc#297, 333333 (30 fps), 416667 (24 fps) and 417083 (23.976 fps).
+# uvc_get_stream_ctrl_format_size() takes whole frames per second and the first descriptor of a size: it
+# reaches neither frame 2 nor 417083 (10000000 / 417083 is 23, as is 10000000 / 416667).
+# uvc_get_stream_ctrl_frame_desc() takes the descriptor and the interval in 100 ns units.
+[[device]]
+model = "synthetic"
+synthetic = { formats = ["yuyv", "mjpeg"], sizes = [[640, 480], [640, 480], [320, 240]], intervals = [333333, 416667, 417083] }

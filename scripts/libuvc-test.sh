@@ -90,7 +90,7 @@ if [ $MACOS = 1 ]; then
   PRELOAD=(DYLD_LIBRARY_PATH="$OUT/emuvc-shim")
   # api_test's optional libuvc functions (its __attribute__((weak)) declarations): may be missing
   # from libuvc, resolved at run time. macOS's linker wants each one named.
-  WEAK=("-Wl,-U,_uvc_get_power_mode_bitmap" "-Wl,-U,_uvc_get_control_interface")
+  WEAK=("-Wl,-U,_uvc_get_power_mode_bitmap" "-Wl,-U,_uvc_get_control_interface" "-Wl,-U,_uvc_get_stream_ctrl_frame_desc")
 fi
 # shellcheck disable=SC2046,SC2086
 cc -g -O1 -Wall -Wextra ${LIBUVC_TEST_CFLAGS:-} -o "$OUT/stream_test" "$ROOT/tests/libuvc/stream_test.c" \
@@ -504,6 +504,19 @@ CHECK_RE='^RESULT mode=leftovers ' TEST_BIN=api_test run_case api-probe-all-stal
 # first, negotiation the streaming one second. Until libuvc#382, negotiation ignored the failed claim and
 # probed the interface anyway.
 CHECK_RE='^RESULT mode=claimbusy ' TEST_BIN=api_test run_case api-claim-streaming-busy pass $D $V EMUVC_LIBUSB_FAIL=claim_interface=busy@2 -- claimbusy
+# uvc_get_stream_ctrl_frame_desc() (libuvc#384): a frame descriptor at an interval in 100 ns units, which
+# uvc_get_stream_ctrl_format_size(), with whole frames per second and the first descriptor of a size, can't
+# always ask for. Every descriptor at each interval it offers, the ones it doesn't refused, and a stream on
+# a descriptor that repeats a size: two 640x480 YUYV ones at 417083 (23.976 fps, libuvc#297); a camera,
+# the LifeCam Show (15 fps only, libuvc#297) and the C930e; continuous intervals, with steps and without.
+CHECK_RE='^RESULT mode=framedesc ' run_api api-frame-desc-same-size EMUVC_CONFIG="$CFG/frame-desc-same-size.toml" $V -- framedesc
+CHECK_RE='^RESULT mode=framedesc ' run_api api-frame-desc-luxvisions $D $V -- framedesc
+CHECK_RE='^RESULT mode=framedesc ' run_api api-frame-desc-c930e $C930E $V -- framedesc
+CHECK_RE='^RESULT mode=framedesc ' run_api api-frame-desc-lifecam-show \
+  EMUVC_DEVICE="lsusb:$ROOT/tests/fixtures/lsusb/libuvc-cameras/ms_lifecam_show.txt" $V -- framedesc
+for c in synthetic-continuous-step issue-336-step-zero; do
+  CHECK_RE='^RESULT mode=framedesc ' run_api "api-frame-desc-$c" EMUVC_CONFIG="$CFG/$c.toml" $V -- framedesc
+done
 # missing descriptors (libuvc#172, #195, #300, #71): no input header in the streaming interface, a VC
 # header that lists no streaming interface
 for c in desc-no-input-header desc-vc-no-streaming; do
