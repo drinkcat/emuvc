@@ -850,8 +850,19 @@ pub unsafe extern "C" fn libusb_close(handle: *mut libusb_device_handle) {
         return;
     };
     let claimed = *h.claimed.lock().unwrap();
+    // Like the kernel closing the usbfs file, release what is still claimed. Unless auto-detach
+    // is on, a kernel driver detached from such an interface stays off it.
+    let detached = h.context().bus.drivers(h.info()).detached;
+    let auto = h.auto_detach.load(Ordering::Relaxed);
     for i in 0..64 {
         if claimed & (1 << i) != 0 {
+            if !auto && detached & (1 << i) != 0 {
+                not_given_back(format_args!(
+                    "libusb_close() with interface {i} still claimed and its kernel driver \
+                     detached: closing releases the interface, but only \
+                     libusb_attach_kernel_driver() gives it back to the driver"
+                ));
+            }
             unsafe { libusb_release_interface(handle, i) };
         }
     }
@@ -986,6 +997,35 @@ pub(crate) fn check_claimed(h: &Handle, ep: u8) -> c_int {
     }
     *h.claimed.lock().unwrap() |= bit;
     LIBUSB_SUCCESS
+}
+
+/// The VideoStreaming interfaces of the video function whose VideoControl interface is `iface`
+/// (the baInterfaceNr of its class-specific VC header), or none if `iface` isn't VideoControl.
+fn vc_streaming_interfaces(info: &DeviceInfo, iface: u8) -> Vec<u8> {
+    let Some(view) = active_view(info) else {
+        return Vec::new();
+    };
+    let Some(alt) = view.interface(iface).and_then(|i| i.alts.first()) else {
+        return Vec::new();
+    };
+    if (alt.desc.class, alt.desc.subclass) != (0x0e, 0x01) {
+        return Vec::new();
+    }
+    let mut rest = alt.extra.as_slice();
+    while rest.len() >= 3 && rest[0] >= 3 && rest[0] as usize <= rest.len() {
+        let d = &rest[..rest[0] as usize];
+        // CS_INTERFACE VC_HEADER: bInCollection at 11, baInterfaceNr from 12 (UVC 1.0 to 1.5).
+        if d[1] == 0x24 && d[2] == 0x01 && d.len() >= 12 {
+            return d[12..].iter().take(d[11] as usize).copied().collect();
+        }
+        rest = &rest[d.len()..];
+    }
+    Vec::new()
+}
+
+/// Reports a camera that its kernel driver doesn't get back: "camera not given back".
+fn not_given_back(why: std::fmt::Arguments) {
+    eprintln!("emuvc: camera not given back: {why}");
 }
 
 fn interface_exists(info: &DeviceInfo, iface: c_int) -> bool {
@@ -1245,6 +1285,22 @@ pub unsafe extern "C" fn libusb_attach_kernel_driver(
     }
     if d.detached & bit == 0 {
         return LIBUSB_ERROR_BUSY;
+    }
+    // uvcvideo binds a camera by its VideoControl interface and claims the function's streaming
+    // interfaces as it does. One that a handle still claims it goes without, for good: it binds
+    // the control interface, with no capture node for that streaming interface, which stays
+    // without a driver once released (as Linux does, the bind succeeds all the same).
+    let claims = bus.claims.lock().unwrap();
+    if let Some(busy) = vc_streaming_interfaces(h.info(), interface_number as u8)
+        .into_iter()
+        .find(|&s| claims.contains_key(&(h.info().id, s)))
+    {
+        not_given_back(format_args!(
+            "kernel driver attached to control interface {interface_number} while streaming \
+             interface {busy} is still claimed: uvcvideo, which claims a camera's streaming \
+             interfaces when it binds its control one, binds without it, and has no capture \
+             node for it (release streaming interfaces first)"
+        ));
     }
     debug!("re-attach kernel driver to interface {interface_number}");
     d.detached &= !bit;

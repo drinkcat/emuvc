@@ -517,6 +517,13 @@ CHECK_RE='^RESULT mode=framedesc ' run_api api-frame-desc-lifecam-show \
 for c in synthetic-continuous-step issue-336-step-zero; do
   CHECK_RE='^RESULT mode=framedesc ' run_api "api-frame-desc-$c" EMUVC_CONFIG="$CFG/$c.toml" $V -- framedesc
 done
+# uvc_close() gives the camera back to its kernel driver (emulated: uvcvideo, bound to the video interfaces):
+# the shim reports one it doesn't ("camera not given back"). After a stream, which releases the streaming
+# interface when it stops; and after negotiation alone, which claims it too: until libuvc#389, uvc_close()
+# released only the control interface, which uvcvideo can't bind while the streaming one is claimed.
+CHECK_RE='^RESULT frames=' CHECK_NOT_RE='camera not given back' run_case close-after-stream pass $D $V -- -f yuyv -s 640x480 -r 30 -n 5 -t 15
+BUG="libuvc#389: uvc_close() releases only the control interface: after negotiation without a stream, uvcvideo doesn't get the camera back" \
+  CHECK_RE='^RESULT mode=negclose .* fail=0' CHECK_NOT_RE='camera not given back' TEST_BIN=api_test run_case api-close-after-negotiate bug $D $V -- negclose
 # missing descriptors (libuvc#172, #195, #300, #71): no input header in the streaming interface, a VC
 # header that lists no streaming interface
 for c in desc-no-input-header desc-vc-no-streaming; do

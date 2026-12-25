@@ -72,3 +72,7 @@ frame's stamp, so frames are checked as `stream_test` checks them, from the same
   that decides nothing.
 - After libuvc's root streams the script captures again: libuvc detached macOS's driver, and
   closing the camera must give it back.
+- Then libuvc negotiates as root without streaming, and closes (libuvc#389): AVFoundation captures
+  while libuvc's process lives on after the close, and once it exits. libusb captures the whole
+  device at the first detach and gives it back after as many reattaches; until libuvc#389,
+  `uvc_close()` released only the control interface, one reattach short. Info only for now.

@@ -133,7 +133,13 @@ Config comes from the environment (`EMUVC_DEVICE`, `EMUVC_CONFIG`,
   `libusb_control_transfer`), `libusb_close` takes the event lock like libusb (no
   callback runs while the handle goes away) and discards in-flight transfers;
 - a kernel driver (uvcvideo) is emulated as bound to video interfaces, so
-  detach/attach paths run (`kernel_driver = false` to disable);
+  detach/attach paths run (`kernel_driver = false` to disable). A camera the driver
+  doesn't get back is reported on stderr as "camera not given back": attaching it to
+  a VideoControl interface while one of its streaming interfaces is still claimed
+  (uvcvideo claims those when it binds the control one, and binds without the
+  claimed one: no capture node for it), or
+  `libusb_close` with an interface still claimed and its driver detached (closing
+  releases the interface but doesn't reattach the driver, unless auto-detach is on);
 - usbfs semantics: releasing an interface kills its transfers, which complete as
   COMPLETED with no data (as libusb reports URBs killed under it); a transfer on an
   interface the handle hasn't claimed claims it implicitly, or fails with BUSY if the

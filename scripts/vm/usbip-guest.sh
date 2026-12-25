@@ -92,6 +92,30 @@ if vid=$(lux_video); then
   check "$EMUVC" check-frames -f yuyv -s 640x480 /tmp/frames-after.yuyv
 fi
 
+# Negotiation without a stream, then uvc_close() (libuvc#389). Negotiation claims the streaming interface
+# too, and uvcvideo, which claims a camera's streaming interfaces when it binds its control one, binds
+# without one still claimed: no capture node, and that interface stays without a driver. api_test stays
+# after the close (-H): the camera must be back then (usbfs gives nothing back when the process exits;
+# the shim reports the same as "camera not given back"). A known libuvc bug until libuvc#389 is merged:
+# reported, not failed, and bound back by hand (uvcvideo off the control interface, then on again).
+step "libuvc#389: uvcvideo after negotiation without a stream"
+timeout 40 "$API_TEST" -d 30c9:0052 -H 8000 negclose >/tmp/negclose.log 2>&1 &
+neg=$!
+for _ in $(seq 100); do grep -q '^HOLD' /tmp/negclose.log && break; sleep 0.1; done
+held=0; uvc_back && held=1
+wait $neg; rc=$?
+grep -E '^ *FAIL|^HOLD|^RESULT' /tmp/negclose.log
+check test $rc = 0
+if [ $held = 1 ]; then
+  echo "PASS: uvcvideo has the camera back after uvc_close()"
+else
+  exited=no; uvc_back && exited=yes
+  echo "XFAIL (libuvc#389): uvcvideo doesn't get the camera back after uvc_close() (back once libuvc exits: $exited)"
+  echo "$lux:1.0" >/sys/bus/usb/drivers/uvcvideo/unbind
+  echo "$lux:1.0" >/sys/bus/usb/drivers/uvcvideo/bind
+  check uvc_back
+fi
+
 # uvc_wrap() twice on one file descriptor (libuvc#373). usbfs grants a descriptor a claim of an interface it
 # holds already, and libusb makes a new device for each wrap: without libuvc's own check, the second wrap
 # succeeds and two handles drive the camera. A known libuvc bug until libuvc#373 is merged: reported, not
