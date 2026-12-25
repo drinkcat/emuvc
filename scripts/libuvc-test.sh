@@ -548,6 +548,12 @@ CHECK_RE='^RESULT mode=poll ' TEST_BIN=api_test run_case api-disconnect-on-close
 # cancelling one fails with NO_DEVICE.
 CHECK_RE='disconnected itself' run_case unplug-while-streaming robust EMUVC_LOG=emuvc_usb::host=warn EMUVC_CONFIG="$CFG/unplug.toml" -- \
   -d 1209:0002 -f yuyv -s 640x480 -r 30 -n 300 -t 5
+# The same unplug, told to the application (libuvc#141): a poll must return UVC_ERROR_IO once the frames
+# before it were returned, and a callback started with UVC_STREAM_NOTIFY_LOSS must get one NULL frame.
+BUG="libuvc#141, libuvc PR #396: after an unplug, uvc_stream_get_frame() keeps timing out with no frame" \
+  CHECK_RE='^RESULT mode=lost ' TEST_BIN=api_test run_case api-unplug-poll bug EMUVC_CONFIG="$CFG/unplug.toml" $V -- -d 1209:0002 lost
+BUG="libuvc#141, libuvc PR #396: no UVC_STREAM_NOTIFY_LOSS, a callback is not told of an unplug" \
+  CHECK_RE='^RESULT mode=lostcb ' TEST_BIN=api_test run_case api-unplug-callback bug EMUVC_CONFIG="$CFG/unplug.toml" $V -- -d 1209:0002 lostcb
 # Open, stream, stop and close, 20 rounds in one context. libuvc stops its event thread when the last
 # device closes: after a reopen, a new one must handle the events. Before libuvc#370, kill_handler_thread
 # stayed set, the streams got no data and uvc_stop_streaming() hung (libuvc#227, #261).

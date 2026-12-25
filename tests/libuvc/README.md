@@ -90,7 +90,12 @@ libuvc fails cleanly instead of overflowing them; polls without a frame are skip
 polled stream and starts it again, and every poll must return a frame (libuvc restarts the frame sequence at 1, but
 compares it with the previous run's); `midstop`, explicit too, stops the largest uncompressed stream after
 varied delays, which land in the middle of a frame, and starts it again: the callback must only receive whole frames
-(libuvc PR #392: libuvc kept the half frame and continued it, or handed it out); `rate`, explicit too, polls for 3 s at the
+(libuvc PR #392: libuvc kept the half frame and continued it, or handed it out); `lost` and `lostcb`, explicit too, stream from a camera that is unplugged mid-stream
+(`configs/unplug.toml`, with `-d 1209:0002`) and check that libuvc tells the application (libuvc#141, libuvc PR #396):
+`lost` polls, and once the frames before the unplug were returned, every poll must return `UVC_ERROR_IO`, also
+without waiting and when blocking; `lostcb` starts the stream with `UVC_STREAM_NOTIFY_LOSS`, and the callback must
+get one NULL frame after the frames and nothing after it (a libuvc without the flag fails it); both then stop and
+close the stream; `rate`, explicit too, polls for 3 s at the
 camera's rate with an instant consumer and allows 2% of libuvc's frames not handed over, on the real-time
 clock; `wraptwice`, explicit too, calls `uvc_wrap()` twice on one descriptor of the device node `-w PATH`, which only means
 something through the kernel's usbfs: the USB/IP VM test runs it). It discovers

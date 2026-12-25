@@ -1411,6 +1411,100 @@ static void mode_midstop(void) {
   expect(0, "no uncompressed format");
 }
 
+/* ================= lost, lostcb ================= */
+/* The camera is unplugged while it streams (configs/unplug.toml): every transfer ends and no frame
+ * can follow. libuvc must tell the application (libuvc#141, libuvc PR #396): `lost` polls, and once
+ * the frames received before the unplug were returned, uvc_stream_get_frame() must return
+ * UVC_ERROR_IO, every time; `lostcb` starts the stream with UVC_STREAM_NOTIFY_LOSS, and the callback
+ * must get the frames, then one NULL frame. Before, polls kept timing out (UVC_SUCCESS, no frame) and
+ * the callback was just not called any more. Either way the stream must then stop and close cleanly.
+ * Not part of `all`: they need a camera that goes away. */
+static int lost_open(uvc_stream_handle_t **st) {
+  expect(open_device() == 0, "open device");
+  if (!devh) return -1;
+  const uvc_format_desc_t *f = uvc_get_format_descs(devh);
+  const uvc_frame_desc_t *fr = f ? smallest_frame(f) : NULL;
+  uvc_stream_ctrl_t c;
+  if (!fr) { expect(0, "no format"); return -1; }
+  expect(ctrl_for(f, fr, default_interval(fr), &c) == UVC_SUCCESS, "negotiate");
+  expect(uvc_stream_open_ctrl(devh, st, &c) == UVC_SUCCESS, "stream open");
+  return *st ? 0 : -1;
+}
+
+static void mode_lost(void) {
+  uvc_stream_handle_t *st = NULL;
+  if (lost_open(&st) < 0) return;
+  if (soft(uvc_stream_start(st, NULL, NULL, 0)) < 0) { uvc_stream_close(st); return; }
+  /* 200 ms polls; after 25 without a frame (5 s), the loss was not reported. A poll without a frame
+   * returns UVC_ERROR_TIMEOUT, or UVC_SUCCESS when woken before its time. */
+  int frames = 0, empty = 0;
+  uvc_error_t e = UVC_SUCCESS;
+  while (empty < 25) {
+    uvc_frame_t *fp = NULL;
+    e = uvc_stream_get_frame(st, &fp, 200000);
+    if (e == UVC_SUCCESS && fp) { frames++; empty = 0; }
+    else if (e == UVC_SUCCESS || e == UVC_ERROR_TIMEOUT) empty++;
+    else break;
+  }
+  int timed_out = e == UVC_SUCCESS || e == UVC_ERROR_TIMEOUT;
+  printf("  %d frames polled, then %s\n", frames, timed_out ? "polls without a frame" : uvc_strerror(e));
+  expect(frames > 0, "frames before the unplug (%d)", frames);
+  expect(e == UVC_ERROR_IO, "a poll after the unplug returns UVC_ERROR_IO, not %s", timed_out ? "nothing for 5 s" : uvc_strerror(e));
+  if (e == UVC_ERROR_IO) {
+    uvc_frame_t *fp = (uvc_frame_t *)1;
+    expect(uvc_stream_get_frame(st, &fp, -1) == UVC_ERROR_IO && !fp, "non-blocking poll: UVC_ERROR_IO again, no frame");
+    fp = (uvc_frame_t *)1;
+    expect(uvc_stream_get_frame(st, &fp, 0) == UVC_ERROR_IO && !fp, "blocking poll: UVC_ERROR_IO at once, no frame");
+  }
+  expect(uvc_stream_stop(st) == UVC_SUCCESS, "stop after the unplug");
+  expect(uvc_stream_get_frame(st, &(uvc_frame_t *){NULL}, -1) == UVC_ERROR_INVALID_PARAM, "poll after the stop rejected");
+  uvc_stream_close(st);
+}
+
+#ifdef UVC_STREAM_NOTIFY_LOSS
+static pthread_mutex_t lost_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t lost_cond = PTHREAD_COND_INITIALIZER;
+static int lost_frames, lost_nulls, lost_after; /* frames, NULL frames, calls after the NULL one */
+static void lost_cb(uvc_frame_t *fp, void *ptr) {
+  (void)ptr;
+  pthread_mutex_lock(&lost_lock);
+  if (lost_nulls) lost_after++;
+  if (fp) lost_frames++;
+  else lost_nulls++;
+  pthread_cond_broadcast(&lost_cond);
+  pthread_mutex_unlock(&lost_lock);
+}
+
+#endif
+
+static void mode_lostcb(void) {
+#ifdef UVC_STREAM_NOTIFY_LOSS
+  uvc_stream_handle_t *st = NULL;
+  if (lost_open(&st) < 0) return;
+  lost_frames = lost_nulls = lost_after = 0;
+  if (soft(uvc_stream_start(st, lost_cb, NULL, UVC_STREAM_NOTIFY_LOSS)) < 0) { uvc_stream_close(st); return; }
+  /* Wait for the NULL frame (10 s at most), then a little more for a call that should not come. */
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  ts.tv_sec += 10;
+  pthread_mutex_lock(&lost_lock);
+  while (!lost_nulls && pthread_cond_timedwait(&lost_cond, &lost_lock, &ts) == 0) {}
+  pthread_mutex_unlock(&lost_lock);
+  usleep(200000);
+  pthread_mutex_lock(&lost_lock);
+  int frames = lost_frames, nulls = lost_nulls, after = lost_after;
+  pthread_mutex_unlock(&lost_lock);
+  printf("  callback: %d frames, %d NULL frames, %d calls after the first NULL\n", frames, nulls, after);
+  expect(frames > 0, "frames before the unplug (%d)", frames);
+  expect(nulls == 1, "one NULL frame after the unplug (%d)", nulls);
+  expect(after == 0, "no call after the NULL frame (%d)", after);
+  expect(uvc_stream_stop(st) == UVC_SUCCESS, "stop after the unplug");
+  uvc_stream_close(st);
+#else
+  expect(0, "libuvc has no UVC_STREAM_NOTIFY_LOSS");
+#endif
+}
+
 /* ================= multi ================= */
 static void mode_multi(void) {
   expect(open_device() == 0, "open device");
@@ -2297,6 +2391,8 @@ static const struct { const char *name; mode_fn fn; int not_in_all; } MODES[] = 
   {"restream", mode_restream, 1}, /* explicit only: libuvc's buffers keep the size at open (libuvc PR #385) */
   {"repoll", mode_repoll, 1},     /* explicit only: libuvc returns no frame after a restart */
   {"midstop", mode_midstop, 1},   /* explicit only: libuvc keeps half a frame across a restart */
+  {"lost", mode_lost, 1},         /* explicit only: needs a camera that is unplugged (unplug.toml) */
+  {"lostcb", mode_lostcb, 1},     /* explicit only: likewise, and libuvc PR #396 */
   {"rate", mode_rate, 1},         /* explicit only: needs the real-time clock */
   {"leftovers", mode_leftovers, 1}, /* explicit only: negotiate runs it too */
   {"claimbusy", mode_claimbusy, 1}, /* explicit only: needs EMUVC_LIBUSB_FAIL=claim_interface=busy@2 */
@@ -2307,7 +2403,7 @@ static const struct { const char *name; mode_fn fn; int not_in_all; } MODES[] = 
 };
 
 static void usage(void) {
-  fprintf(stderr, "usage: api_test [-d VID:PID] [-n INDEX] [-m STATUS_WAIT_MS] [-l] [-s] [-x] [-w PATH] [-H MS] MODE...\n  modes: info controls convert poll still multi status async negotiate wrap open absent soak pair stereo stillbig restream repoll midstop rate leftovers claimbusy framedesc negclose autoupdate wraptwice all\n");
+  fprintf(stderr, "usage: api_test [-d VID:PID] [-n INDEX] [-m STATUS_WAIT_MS] [-l] [-s] [-x] [-w PATH] [-H MS] MODE...\n  modes: info controls convert poll still multi status async negotiate wrap open absent soak pair stereo stillbig restream repoll midstop lost lostcb rate leftovers claimbusy framedesc negclose autoupdate wraptwice all\n");
 }
 
 int main(int argc, char **argv) {
