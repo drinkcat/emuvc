@@ -154,6 +154,14 @@ check sh -c "'$TESTS/stream_test' --list | grep -q 'devices: 3'"
 "$TESTS/stream_test" --list
 info "$TESTS/stream_test" -d 1209:0001 -f yuyv -s 640x480 -r 30 -n 10 -t 10
 
+step "double-open-probe: a second uvc_open() of an open camera (LIBUSB_DEBUG=4)"
+for d in 1209:0001 046d:0843; do
+  echo "-- $d"
+  sudo env LIBUSB_DEBUG=4 "$TESTS/api_test" -d $d info >"$WORK/doubleopen-${d/:/-}.log" 2>&1 || echo "(api_test exit $?)"
+  sed -n '/^DOUBLEOPEN begin/,/^DOUBLEOPEN end/p' "$WORK/doubleopen-${d/:/-}.log" | head -400
+  grep -a 'libusb: info\|libusb v\|version' "$WORK/doubleopen-${d/:/-}.log" | head -5
+done
+
 step "libuvc through the real libusb, as root"
 # As in the VM test: over USB/IP frames can arrive in bursts, and libuvc hands its callback the
 # newest completed frame only.

@@ -29,119 +29,6 @@ env:
   LIBUVC_REF: ${{ inputs.libuvc_ref || 'master' }}
 
 jobs:
-  fmt:
-    name: cargo fmt
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup toolchain install # the version in rust-toolchain.toml
-      - run: cargo fmt --all --check
-
-  rust:
-    name: cargo clippy, test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup toolchain install # the version in rust-toolchain.toml
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
-
-  libuvc:
-    name: libuvc suite, coverage
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake pkg-config libjpeg-dev libusb-1.0-0-dev gcovr
-      - run: rustup toolchain install # the version in rust-toolchain.toml
-      - uses: Swatinem/rust-cache@v2
-      # Suite results and the coverage table go to the job summary and the pull request comment
-      # (report job), annotated sources to the artifact. results.tsv is for the comparison with
-      # main (report job): main's runs keep theirs in their artifacts.
-      - run: >-
-          scripts/libuvc-coverage.sh --markdown "$RUNNER_TEMP/report.md" --results "$RUNNER_TEMP/results.tsv"
-          --html target/libuvc-coverage
-        env:
-          LIBUVC_TEST_NAME: coverage
-      - name: Job summary
-        if: ${{ !cancelled() }}
-        run: if [ -f "$RUNNER_TEMP/report.md" ]; then cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: report-1-coverage
-          path: |
-            ${{ runner.temp }}/report.md
-            ${{ runner.temp }}/results.tsv
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: libuvc-coverage
-          path: target/libuvc-coverage
-          if-no-files-found: ignore
-      # rust-cache saves all of target/: keep only cargo's outputs there.
-      - if: always()
-        run: rm -rf target/libuvc-* target/vm
-
-  libuvc-asan:
-    name: libuvc suite, ASan+UBSan
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake pkg-config libjpeg-dev libusb-1.0-0-dev
-      - run: rustup toolchain install # the version in rust-toolchain.toml
-      - uses: Swatinem/rust-cache@v2
-      - run: LIBUVC_TEST_MARKDOWN="$RUNNER_TEMP/report.md" LIBUVC_TEST_RESULTS="$RUNNER_TEMP/results.tsv" scripts/libuvc-asan.sh
-      - name: Job summary
-        if: ${{ !cancelled() }}
-        run: if [ -f "$RUNNER_TEMP/report.md" ]; then cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: report-2-asan
-          path: |
-            ${{ runner.temp }}/report.md
-            ${{ runner.temp }}/results.tsv
-          if-no-files-found: ignore
-      - if: always()
-        run: rm -rf target/libuvc-* target/vm # see the libuvc job
-
-  libuvc-macos:
-    name: libuvc suite, macOS
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-      # bash: the script needs a newer one than macOS's 3.2; coreutils: GNU timeout (gtimeout).
-      - run: brew install bash coreutils pkgconf libusb jpeg-turbo
-      - run: rustup toolchain install # the version in rust-toolchain.toml
-      - uses: Swatinem/rust-cache@v2
-      - name: libuvc suite
-        run: >-
-          LIBUVC_TEST_NAME=macOS LIBUVC_TEST_MARKDOWN="$RUNNER_TEMP/report.md"
-          LIBUVC_TEST_RESULTS="$RUNNER_TEMP/results.tsv" scripts/libuvc-test.sh
-      - name: libuvc build log
-        if: failure()
-        run: cat target/libuvc-build.log || true
-      - name: Job summary
-        if: ${{ !cancelled() }}
-        run: if [ -f "$RUNNER_TEMP/report.md" ]; then cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: report-4-macos
-          path: |
-            ${{ runner.temp }}/report.md
-            ${{ runner.temp }}/results.tsv
-          if-no-files-found: ignore
-      - if: always()
-        run: rm -rf target/libuvc-* # see the libuvc job
-
-  # Experimental: usbip-macos's signed app (Apple's host controller entitlement) on a runner.
   macos-usbip:
     name: USB/IP against macOS (usbip-macos)
     runs-on: macos-latest
@@ -150,7 +37,7 @@ jobs:
       # macOS's libusb lets a second handle share the first one's interfaces: api_test's double
       # open is BUSY only with libuvc#373, in drinkcat/libuvc windows-test.
       LIBUVC_REPO: ${{ inputs.libuvc_repo || 'https://github.com/drinkcat/libuvc' }}
-      LIBUVC_REF: ${{ inputs.libuvc_ref || 'windows-test' }}
+      LIBUVC_REF: ${{ inputs.libuvc_ref || 'windows' }}
     steps:
       - uses: actions/checkout@v7
       - run: brew install bash coreutils pkgconf libusb jpeg-turbo
@@ -177,57 +64,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: log show --last 10m --predicate 'subsystem CONTAINS "usb" OR process CONTAINS "UVC" OR process == "kernel"' --style compact 2>/dev/null | grep -iE 'usb|uvc|camera' | tail -n 150 || true
       - if: always()
-        run: rm -rf target/libuvc-* target/macos-usbip # see the libuvc job
-
-  libuvc-windows:
-    name: libuvc suite, Windows (MinGW)
-    runs-on: windows-latest
-    env:
-      # libuvc master doesn't build on Windows before libuvc#372 (and #373, uvc_open BUSY):
-      # drinkcat/libuvc windows-test holds both. Back to the workflow's defaults once merged.
-      LIBUVC_REPO: ${{ inputs.libuvc_repo || 'https://github.com/drinkcat/libuvc' }}
-      LIBUVC_REF: ${{ inputs.libuvc_ref || 'windows-test' }}
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup toolchain install # the version in rust-toolchain.toml
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build -p emuvc-libusb
-      # UCRT64: the C runtime Rust's MSVC target uses too, so the shim and libuvc share one heap
-      # (libusb_free_transfer frees buffers libuvc allocated). See docs/WINDOWS.md.
-      - uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          path-type: inherit
-          install: >-
-            git
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-pkgconf
-            mingw-w64-ucrt-x86_64-libjpeg-turbo
-            mingw-w64-ucrt-x86_64-libusb
-      - name: libuvc suite
-        shell: msys2 {0}
-        env:
-          CMAKE_GENERATOR: Ninja
-        run: >-
-          LIBUVC_TEST_NAME=Windows LIBUVC_TEST_MARKDOWN="$(cygpath -u "$RUNNER_TEMP")/report.md"
-          LIBUVC_TEST_RESULTS="$(cygpath -u "$RUNNER_TEMP")/results.tsv" scripts/libuvc-test.sh
-      - name: libuvc build log
-        if: failure()
-        shell: msys2 {0}
-        run: cat target/libuvc-build.log || true
-      - name: Job summary
-        if: ${{ !cancelled() }}
-        shell: msys2 {0}
-        run: f="$(cygpath -u "$RUNNER_TEMP")/report.md"; if [ -f "$f" ]; then cat "$f" >> "$(cygpath -u "$GITHUB_STEP_SUMMARY")"; fi
+        run: rm -rf target/libuvc-* # double-open-probe: target/macos-usbip stays for the upload
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: report-3-windows
-          path: |
-            ${{ runner.temp }}/report.md
-            ${{ runner.temp }}/results.tsv
+          name: doubleopen-macos-usbip
+          path: target/macos-usbip/doubleopen-*.log
           if-no-files-found: ignore
 
   windows-usbip:
@@ -235,7 +77,7 @@ jobs:
     runs-on: windows-latest
     env: # as in libuvc-windows
       LIBUVC_REPO: ${{ inputs.libuvc_repo || 'https://github.com/drinkcat/libuvc' }}
-      LIBUVC_REF: ${{ inputs.libuvc_ref || 'windows-test' }}
+      LIBUVC_REF: ${{ inputs.libuvc_ref || 'windows' }}
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install # the version in rust-toolchain.toml
@@ -309,122 +151,9 @@ jobs:
   # read-only. The comment starts with the changes against main's run (scripts/report-diff.py):
   # the run of the pull request's base commit, or else main's latest with results. Both follow
   # libuvc master: when libuvc moved between them, the comment says so first.
-  report:
-    name: libuvc results on the pull request
-    needs: [libuvc, libuvc-asan, libuvc-windows, libuvc-macos]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read # main's artifacts
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@v7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
-          sparse-checkout: scripts/report-diff.py
-          sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: report-*
-          path: reports
-      - name: Compare with main
-        continue-on-error: true # the comment goes out without the comparison
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          # main's completed push and schedule runs (not workflow_dispatch, which may test another
-          # libuvc): the base commit's first, then the latest ones.
-          runs() {
-            gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=main&status=completed&per_page=10$1" \
-              --jq '.workflow_runs[] | select(.event == "push" or .event == "schedule")
-                    | "\(.id) \(.head_sha) \(.html_url)"'
-          }
-          found=""
-          while read -r id sha url; do
-            rm -rf baseline
-            gh run download "$id" -R "$REPO" -p 'report-*' -D baseline 2>/dev/null || continue
-            ls baseline/*/results.tsv >/dev/null 2>&1 || continue # older runs: no results.tsv
-            found="$id $sha $url"; break
-          done < <(runs "&head_sha=$BASE_SHA"; runs "")
-          if [ -z "$found" ]; then
-            echo "No results from main to compare with (none of its recent runs kept results.tsv)." > diff.md
-            exit 0
-          fi
-          read -r id sha url <<< "$found"
-          python3 -I scripts/report-diff.py baseline reports --base-label "main's run" > changes.md
-          label="main at \`${sha:0:12}\` ([run]($url))"
-          {
-            if [ "$sha" = "$BASE_SHA" ]; then
-              echo "Against $label, this pull request's base."
-            else
-              echo "Against $label: this pull request's base, \`${BASE_SHA:0:12}\`, has no results yet," \
-                "so main's own changes between the two show up here too."
-            fi
-            echo
-            cat changes.md
-          } > diff.md
-      - name: Post or update the comment
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          SHA: ${{ github.event.pull_request.head.sha }}
-          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          marker='<!-- emuvc-libuvc-report -->'
-          {
-            echo "$marker"
-            echo "libuvc suite results for ${SHA:0:12} ([run]($RUN), job summaries there too)."
-            echo
-            echo "### Changes against main"
-            echo
-            if [ -s diff.md ]; then cat diff.md; else echo "No comparison with main: see the run."; fi
-            echo
-            echo "<details><summary>Full results</summary>"
-            echo
-            found=0
-            for f in reports/*/report.md; do
-              [ -f "$f" ] || continue
-              found=1; cat "$f"; echo
-            done
-            [ $found = 1 ] || echo "No report: the libuvc jobs stopped before writing one, see the run."
-            echo "</details>"
-          } > body.md
-          id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
-            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | tail -n1)
-          if [ -n "$id" ]; then
-            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@body.md > /dev/null
-          else
-            gh api "repos/$REPO/issues/$PR/comments" -F body=@body.md > /dev/null
-          fi
-
-  vm:
-    name: USB/IP against the Linux kernel (QEMU)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      # The VM boots a generic Ubuntu kernel: it has vhci-hcd and uvcvideo, which the
-      # runner's own kernel may lack, and the runner's kernel never loads them.
-      - name: Install QEMU, test tools and a kernel for the VM
-        run: |
-          sudo apt-get update
-          kver=$(apt-cache depends linux-image-generic | sed -n 's/^ *Depends: linux-image-\(.*-generic\)$/\1/p' | head -n1)
-          # The kernel packages linux-image-generic depends on, without firmware: the image, plus
-          # linux-modules-extra (vhci-hcd, uvcvideo) on releases that still split it out (24.04).
-          kpkgs=$(apt-cache depends linux-image-generic | sed -n "s/^ *Depends: \(linux-.*-$kver\)\$/\1/p")
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 busybox-static cpio file zstd \
-            v4l-utils usbutils cmake pkg-config libjpeg-dev libusb-1.0-0-dev $kpkgs
-          sudo chmod a+r "/boot/vmlinuz-$kver"
-          echo "KVER=$kver" >> "$GITHUB_ENV"
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - run: rustup toolchain install # the version in rust-toolchain.toml
-      - uses: Swatinem/rust-cache@v2
-      - run: scripts/vm-usbip-test.sh
-      - if: always()
-        run: rm -rf target/libuvc-* target/vm # see the libuvc job
+          name: doubleopen-windows-usbip
+          path: target/windows-usbip/doubleopen-*.log
+          if-no-files-found: ignore

@@ -88,6 +88,14 @@ check wait_service 'VID_30C9&PID_0052&MI_02' usbvideo
 ps "Get-PnpDevice -PresentOnly | Where-Object { \$_.InstanceId -match 'VID_(1209|046D|30C9)' } |
   Sort-Object InstanceId | Format-Table -AutoSize Status, Class, FriendlyName, InstanceId"
 
+step "double-open-probe: a second uvc_open() of an open camera (LIBUSB_DEBUG=4)"
+for d in 1209:0001 046d:0843; do
+  echo "-- $d"
+  LIBUSB_DEBUG=4 "$TESTS/api_test.exe" -d $d info >"$WORK/doubleopen-${d/:/-}.log" 2>&1 || echo "(api_test exit $?)"
+  sed -n '/^DOUBLEOPEN begin/,/^DOUBLEOPEN end/p' "$WORK/doubleopen-${d/:/-}.log" | head -400
+  grep -a 'libusb: info\|libusb v\|version' "$WORK/doubleopen-${d/:/-}.log" | head -5
+done
+
 step "libuvc through the real libusb (WinUSB)"
 # The Luxvisions too: libuvc lists it, though usbvideo has it.
 check sh -c "'$TESTS/stream_test.exe' --list | grep -q 'devices: 3'"

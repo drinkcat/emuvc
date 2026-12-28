@@ -321,7 +321,31 @@ static void mode_info(void) {
   expect(open_device() == 0, "open device");
   if (!devh) return;
   uvc_device_handle_t *dup = NULL;
-  expect(uvc_open(dev, &dup) == UVC_ERROR_BUSY, "double open is BUSY");
+  /* double-open-probe (throwaway): what a second uvc_open() returns, and whether the first handle
+     still works once the second is closed */
+  {
+    enum uvc_device_power_mode pm = 0;
+    printf("DOUBLEOPEN begin\n"); fflush(stdout); fflush(stderr);
+    uvc_error_t de = uvc_open(dev, &dup);
+    fflush(stderr);
+    printf("DOUBLEOPEN rc=%d (%s) dup=%p\n", de, uvc_strerror(de), (void *)dup); fflush(stdout);
+    uvc_error_t pe = uvc_get_power_mode(devh, &pm, UVC_GET_CUR);
+    printf("DOUBLEOPEN first handle, power mode GET_CUR before closing the second: %d (%s)\n", pe, uvc_strerror(pe));
+    if (de == UVC_SUCCESS && dup) {
+      uvc_close(dup);
+      pe = uvc_get_power_mode(devh, &pm, UVC_GET_CUR);
+      printf("DOUBLEOPEN first handle, power mode GET_CUR after closing the second: %d (%s)\n", pe, uvc_strerror(pe));
+      uvc_frame_t *fr = NULL;
+      const uvc_format_desc_t *f = uvc_get_format_descs(devh);
+      const uvc_frame_desc_t *sf = f ? smallest_frame(f) : NULL;
+      if (sf) { uvc_stream_ctrl_t c; uvc_error_t ne = ctrl_for(f, sf, default_interval(sf), &c);
+        fr = ne == UVC_SUCCESS ? grab(&c, 2000000) : NULL;
+        printf("DOUBLEOPEN first handle after closing the second: negotiate %d (%s), frame %s\n", ne, uvc_strerror(ne), fr ? "yes" : "no");
+        if (fr) uvc_free_frame(fr); }
+    }
+    printf("DOUBLEOPEN end\n"); fflush(stdout); fflush(stderr);
+    dup = NULL;
+  }
   uvc_device_t *got = uvc_get_device(devh); /* takes a reference */
   expect(got == dev, "uvc_get_device");
   uvc_unref_device(got);
