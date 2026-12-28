@@ -1,0 +1,15 @@
+# desc-cs-after-endpoint-ss with bMaxBurst 7 (8 packets per burst): libuvc, which doesn't check
+# bDescriptorType, parses the 6-byte companion as a VS_FRAME_MJPEG descriptor (subtype 7) and rejects
+# it, and uvc_open() fails. Bursts 1 and 3-6 hit other VS parsers the same way.
+[[device]]
+model = "synthetic"
+synthetic = { speed = "super", transfer = "bulk" }
+
+[[device.patch]]
+target = { iface = "vs", descriptor = "endpoint" }
+move_before = { iface = "vs", subtype = 0x01 }  # VS input header
+
+[[device.patch]]
+target = { iface = "vs", descriptor = "companion" }
+move_before = { iface = "vs", subtype = 0x01 }
+set = [[2, 7]]                                   # bMaxBurst
