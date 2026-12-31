@@ -2378,6 +2378,53 @@ static long ms_between(const struct timespec *a, const struct timespec *b) {
   return (long)(b->tv_sec - a->tv_sec) * 1000 + (b->tv_nsec - a->tv_nsec) / 1000000;
 }
 
+/* ================= transfers ================= */
+/* While streaming, libuvc keeps LIBUVC_NUM_TRANSFER_BUFS transfers in flight. One that completes
+ * with a status libuvc does not retry (LIBUSB_TRANSFER_ERROR: CRC, bit stuffing, missing
+ * handshake...) is freed instead of resubmitted, and its strmh->transfers[] slot cleared. Stream
+ * for a while and count them: a stream that loses all its transfers stops, without an error. */
+static int live_transfers(uvc_stream_handle_t *s) {
+  int n = 0;
+  pthread_mutex_lock(&s->cb_mutex);
+  for (int i = 0; i < LIBUVC_NUM_TRANSFER_BUFS; i++) n += s->transfers[i] != NULL;
+  pthread_mutex_unlock(&s->cb_mutex);
+  return n;
+}
+
+static void mode_transfers(void) {
+  enum { FRAMES = 90, STALL_MS = 2000 };
+  expect(open_device() == 0, "open device");
+  if (!devh) return;
+  const uvc_format_desc_t *f = uvc_get_format_descs(devh);
+  const uvc_frame_desc_t *fr = f ? smallest_frame(f) : NULL;
+  if (!fr) { expect(0, "no format"); return; }
+  uvc_stream_ctrl_t c;
+  uvc_stream_handle_t *s = NULL;
+  expect(ctrl_for(f, fr, default_interval(fr), &c) == UVC_SUCCESS, "negotiate");
+  if (uvc_stream_open_ctrl(devh, &s, &c) != UVC_SUCCESS) { expect(0, "stream open"); return; }
+  cb_frames = 0;
+  if (uvc_stream_start(s, count_cb, NULL, 0) != UVC_SUCCESS) { expect(0, "stream start"); uvc_stream_close(s); return; }
+  int start = live_transfers(s), shown = start, last = 0;
+  struct timespec t0, last_frame, now;
+  clock_gettime(CLOCK_MONOTONIC, &t0);
+  last_frame = now = t0;
+  printf("  %d transfers in flight\n", start);
+  while (cb_frames < FRAMES && ms_between(&last_frame, &now) < STALL_MS) {
+    usleep(5000);
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    int n = live_transfers(s), frames = cb_frames;
+    if (frames != last) { last = frames; last_frame = now; }
+    if (n / 10 != shown / 10) { printf("  %5.2f s: %3d left, %d frames\n", ms_between(&t0, &now) / 1000.0, n, frames); shown = n; }
+  }
+  int end = live_transfers(s);
+  if (cb_frames < FRAMES)
+    printf("  stalled: no frame for %d ms after %d frames, %d of %d transfers left\n", STALL_MS, cb_frames, end, start);
+  expect(cb_frames >= FRAMES, "frames keep coming (%d of %d)", cb_frames, FRAMES);
+  expect(end == start, "no transfer lost (%d of %d left)", end, start);
+  uvc_stream_stop(s);
+  uvc_stream_close(s);
+}
+
 typedef void (*mode_fn)(void);
 static const struct { const char *name; mode_fn fn; int not_in_all; } MODES[] = {
   {"info", mode_info, 0}, {"controls", mode_controls, 0}, {"convert", mode_convert, 0}, {"poll", mode_poll, 0},
@@ -2400,10 +2447,11 @@ static const struct { const char *name; mode_fn fn; int not_in_all; } MODES[] = 
   {"negclose", mode_negclose, 1},   /* explicit only: what it checks is the shim's report at close */
   {"autoupdate", mode_autoupdate, 1}, /* explicit only: needs a camera whose auto modes move */
   {"wraptwice", mode_wraptwice, 1}, /* explicit only: needs a real device node (-w) */
+  {"transfers", mode_transfers, 1}, /* explicit only: streams 90 frames */
 };
 
 static void usage(void) {
-  fprintf(stderr, "usage: api_test [-d VID:PID] [-n INDEX] [-m STATUS_WAIT_MS] [-l] [-s] [-x] [-w PATH] [-H MS] MODE...\n  modes: info controls convert poll still multi status async negotiate wrap open absent soak pair stereo stillbig restream repoll midstop lost lostcb rate leftovers claimbusy framedesc negclose autoupdate wraptwice all\n");
+  fprintf(stderr, "usage: api_test [-d VID:PID] [-n INDEX] [-m STATUS_WAIT_MS] [-l] [-s] [-x] [-w PATH] [-H MS] MODE...\n  modes: info controls convert poll still multi status async negotiate wrap open absent soak pair stereo stillbig restream repoll midstop lost lostcb rate leftovers claimbusy framedesc negclose autoupdate wraptwice transfers all\n");
 }
 
 int main(int argc, char **argv) {

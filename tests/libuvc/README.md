@@ -103,7 +103,10 @@ get one NULL frame after the frames and nothing after it (a libuvc without the f
 close the stream; `rate`, explicit too, polls for 3 s at the
 camera's rate with an instant consumer and allows 2% of libuvc's frames not handed over, on the real-time
 clock; `wraptwice`, explicit too, calls `uvc_wrap()` twice on one descriptor of the device node `-w PATH`, which only means
-something through the kernel's usbfs: the USB/IP VM test runs it). It discovers
+something through the kernel's usbfs: the USB/IP VM test runs it; `transfers`, explicit too, streams 90 frames while
+counting libuvc's transfers in flight (`strmh->transfers[]`), none of which may be lost:
+`configs/bulk-transfer-errors.toml` (case `api-transfers-bulk-errors`) shows libuvc dropping one on each
+`LIBUSB_TRANSFER_ERROR` until none is left and the stream stops). It discovers
 what the device offers through libuvc itself (formats, units, extension units, still
 patterns, streaming interfaces), so richer emulated devices raise coverage without code
 changes. Calls a device cannot serve are counted as "soft"; failures are crashes/hangs
