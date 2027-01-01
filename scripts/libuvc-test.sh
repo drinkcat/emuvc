@@ -30,6 +30,10 @@ command -v timeout >/dev/null || TIMEOUT=gtimeout
 WINDOWS=0
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WINDOWS=1; SHIM="$ROOT/target/debug/emuvc_libusb.dll" ;; esac
 CFG="$ROOT/tests/libuvc/configs"
+# For EMUVC_DEVICE=lsusb:FILE. MSYS2 turns a variable that is a path (EMUVC_CONFIG) into a Windows one for
+# Windows programs, but not a path after "lsusb:".
+LSUSB="$ROOT/tests/fixtures/lsusb"
+if [ $WINDOWS = 1 ]; then LSUSB="$(cygpath -m "$LSUSB")"; fi
 PATTERN=""
 VERBOSE=0
 
@@ -381,7 +385,7 @@ BUG="libuvc uses a camera's first video function only: the Luxvisions IR functio
 # opened the first function, the second got Busy. (Not the Luxvisions: libuvc can't stream its IR format.)
 BUG="libuvc#302: the second camera of a stereo camera is out of reach (libuvc uses the first video function only)" \
   CHECK_RE='^RESULT mode=stereo ' TEST_BIN=api_test run_case api-issue-302-stereo bug \
-  EMUVC_DEVICE="lsusb:$ROOT/tests/fixtures/lsusb/issues/302-0001_c002.txt" $V -- -d 0001:c002 stereo
+  EMUVC_DEVICE="lsusb:$LSUSB/issues/302-0001_c002.txt" $V -- -d 0001:c002 stereo
 # A VC header that lists no streaming interface (libuvc#172, #195, #71): the camera must still open (its
 # controls work); see api-desc-vc-no-streaming/* below for the other modes.
 CHECK_RE='open=0 ' TEST_BIN=api_test run_case api-desc-vc-no-streaming pass EMUVC_CONFIG="$CFG/desc-vc-no-streaming.toml" $V -- open
@@ -398,7 +402,7 @@ CHECK_RE='^RESULT mode=poll ' TEST_BIN=api_test run_case api-desc-cs-after-endpo
 # The same layout on a real camera, from its lsusb -v dump (libuvc#371): the uvlook mini (13d3:784b,
 # UVC 1.0, bulk), whose MJPEG and YUYV formats libuvc must find and stream.
 CHECK_RE='^RESULT mode=poll ' TEST_BIN=api_test run_case api-uvlook-mini pass \
-  EMUVC_DEVICE="lsusb:$ROOT/tests/fixtures/lsusb/issues/371-13d3_784b.txt" $V -- -d 13d3:784b info poll
+  EMUVC_DEVICE="lsusb:$LSUSB/issues/371-13d3_784b.txt" $V -- -d 13d3:784b info poll
 # The same layout on SuperSpeed: libusb hands over the endpoint's SuperSpeed companion first, then the VS
 # descriptors. libuvc reads the companion's bMaxBurst as a VS subtype. 15, what SuperSpeed bulk cameras use,
 # is no subtype and is skipped: libuvc must stream. 7 is parsed as a 6-byte VS_FRAME_MJPEG descriptor and
@@ -440,7 +444,7 @@ BUG="libuvc hands over at most one frame per isochronous transfer (32 packets, 4
 # 640x480 at 666667 only, 15 fps, which libuvc finds at 14 fps.
 BUG="libuvc#297: the LifeCam Show's only YUYV 640x480 interval, 666667 (15 fps), isn't found at 15 fps" \
   CHECK_RE='^RESULT mode=negotiate ' TEST_BIN=api_test run_case api-issue-297-lifecam-show bug \
-  EMUVC_DEVICE="lsusb:$ROOT/tests/fixtures/lsusb/libuvc-cameras/ms_lifecam_show.txt" $V -- negotiate
+  EMUVC_DEVICE="lsusb:$LSUSB/libuvc-cameras/ms_lifecam_show.txt" $V -- negotiate
 
 # A camera that needs a SET_INTERFACE before any class request (XBox Live Vision): libuvc must stream.
 BUG="libuvc probes before sending any SET_INTERFACE (uvcvideo's uvc_video_init selects alt 0 first): the XBox Live Vision camera stalls" \
@@ -536,7 +540,7 @@ CHECK_RE='^RESULT mode=framedesc ' run_api api-frame-desc-same-size EMUVC_CONFIG
 CHECK_RE='^RESULT mode=framedesc ' run_api api-frame-desc-luxvisions $D $V -- framedesc
 CHECK_RE='^RESULT mode=framedesc ' run_api api-frame-desc-c930e $C930E $V -- framedesc
 CHECK_RE='^RESULT mode=framedesc ' run_api api-frame-desc-lifecam-show \
-  EMUVC_DEVICE="lsusb:$ROOT/tests/fixtures/lsusb/libuvc-cameras/ms_lifecam_show.txt" $V -- framedesc
+  EMUVC_DEVICE="lsusb:$LSUSB/libuvc-cameras/ms_lifecam_show.txt" $V -- framedesc
 for c in synthetic-continuous-step issue-336-step-zero; do
   CHECK_RE='^RESULT mode=framedesc ' run_api "api-frame-desc-$c" EMUVC_CONFIG="$CFG/$c.toml" $V -- framedesc
 done

@@ -2506,8 +2506,10 @@ int main(int argc, char **argv) {
       cur_mode = MODES[k].name;
       n_ok = n_soft = n_fail = 0;
       if (uvc_init(&ctx, NULL) != UVC_SUCCESS) {
-        /* e.g. libusb_init failure injected by EMUVC_LIBUSB_FAIL */
+        /* libusb_init failure injected by EMUVC_LIBUSB_FAIL (lenient), or a setup error: no such device
+         * model or configuration. Nothing was tested, so that must not pass. */
         printf("RESULT mode=%s init_failed=1\n", cur_mode);
+        if (!opt_lenient) return 2;
         continue;
       }
       dev = NULL; devh = NULL;
