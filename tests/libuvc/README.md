@@ -61,7 +61,7 @@ Also on Windows, in an MSYS2 UCRT64 shell, with the shim as the programs' `libus
   terminal since libuvc#380), or are known bugs (`desc-bcduvc-0101`: a valid descriptor libuvc rejects).
   `interface-numbers-offset.toml` numbers the synthetic camera's interfaces from 2, so no number is its
   position in the configuration; `ss-still-endpoint-first.toml` lists a SuperSpeed camera's method 3 still
-  endpoint before the video one. Both are libuvc bugs until libuvc PR #381.
+  endpoint before the video one. libuvc gets them right since libuvc#381 and libuvc#387.
   `desc-cs-after-endpoint` puts the VS descriptors after the bulk endpoint, where uvcvideo finds them and
   libuvc does since libuvc#371. `api-uvlook-mini` streams the camera of libuvc#371 with that layout, from its
   `lsusb -v` dump (`tests/fixtures/lsusb/issues`).
@@ -95,8 +95,8 @@ still larger than the video frames, which must arrive whole; `restream`, explici
 smallest uncompressed frame size, then gives it the largest with `uvc_stream_ctrl()` and back, and polls whole frames of
 each size (libuvc PR #385: the frame buffers must follow; it checks their size before each restart, so that
 libuvc fails cleanly instead of overflowing them; polls without a frame are skipped); `repoll`, explicit too, stops a
-polled stream and starts it again, and every poll must return a frame (libuvc restarts the frame sequence at 1, but
-compares it with the previous run's); `midstop`, explicit too, stops the largest uncompressed stream after
+polled stream and starts it again, and every poll must return a frame (libuvc restarts the frame sequence at 1, and
+compared it with the previous run's until libuvc#392); `midstop`, explicit too, stops the largest uncompressed stream after
 varied delays, which land in the middle of a frame, and starts it again: the callback must only receive whole frames
 (libuvc PR #392: libuvc kept the half frame and continued it, or handed it out); `lost` and `lostcb`, explicit too, stream from a camera that is unplugged mid-stream
 (`configs/unplug.toml`, with `-d 1209:0002`) and check that libuvc tells the application (libuvc#141, libuvc PR #396):

@@ -2462,9 +2462,9 @@ static const struct { const char *name; mode_fn fn; int not_in_all; } MODES[] = 
   {"pair", mode_pair, 1},     /* explicit only: needs two cameras */
   {"stereo", mode_stereo, 1}, /* explicit only: needs a camera with two video functions */
   {"stillbig", mode_stillbig, 1}, /* explicit only: libuvc cuts such stills (libuvc#256) */
-  {"restream", mode_restream, 1}, /* explicit only: libuvc's buffers keep the size at open (libuvc PR #385) */
-  {"repoll", mode_repoll, 1},     /* explicit only: libuvc returns no frame after a restart */
-  {"midstop", mode_midstop, 1},   /* explicit only: libuvc keeps half a frame across a restart */
+  {"restream", mode_restream, 1}, /* explicit only: libuvc's buffers kept the size at open until libuvc#385 */
+  {"repoll", mode_repoll, 1},     /* explicit only: libuvc returned no frame after a restart until libuvc#392 */
+  {"midstop", mode_midstop, 1},   /* explicit only: libuvc kept half a frame across a restart until libuvc#392 */
   {"lost", mode_lost, 1},         /* explicit only: needs a camera that is unplugged (unplug.toml) */
   {"lostcb", mode_lostcb, 1},     /* explicit only: likewise, and libuvc PR #396 */
   {"rate", mode_rate, 1},         /* explicit only: needs the real-time clock */

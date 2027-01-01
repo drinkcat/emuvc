@@ -171,9 +171,9 @@ check "$AVF" --device 1209:0001 --format 420v --size 640x480 --fps 30 -n 30 -t 2
 
 step "libuvc#389: AVFoundation after negotiation without a stream"
 # As root, negotiation without a stream detaches macOS's driver too. libusb captures the whole device at the
-# first detach, and gives it back to macOS's driver when as many reattaches have followed. Until libuvc#389,
-# uvc_close() released only the control interface: one reattach short. api_test stays after the close (-H),
-# to see whether the camera is back then, and once it exits. Info only, until libuvc#389 is merged.
+# first detach, and gives it back to macOS's driver when as many reattaches have followed. Before libuvc#389,
+# uvc_close() released only the control interface: one reattach short. api_test stays after the close (-H):
+# the camera must be back then, and still once it exits.
 avf_vga() { "$AVF" --device 1209:0001 --format yuvs --size 640x480 --fps 30 -n 30 -t 20 --max-gaps 2 --skip 10; }
 # shellcheck disable=SC2024 # the log is ours, not root's
 sudo "$TESTS/api_test" -d 1209:0001 -H 30000 negclose >"$WORK/negclose.log" 2>&1 &
@@ -183,7 +183,8 @@ held="not back"; avf_vga && held=back
 wait $neg
 grep -E '^ *FAIL|^HOLD|^RESULT|^usb' "$WORK/negclose.log"
 exited="not back"; avf_vga && exited=back
-echo "INFO: after negotiation and uvc_close(), the camera is $held to macOS's driver while libuvc's process lives, $exited once it exits"
+echo "after negotiation and uvc_close(), the camera is $held to macOS's driver while libuvc's process lives, $exited once it exits"
+check test "$held/$exited" = back/back
 
 step "server log"
 grep -vE 'emuvc_uvc::function|SETUP\[(a1|21) ' "$WORK/usbip.log" | tail -n 40

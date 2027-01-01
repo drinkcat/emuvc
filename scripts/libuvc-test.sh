@@ -264,9 +264,9 @@ run_case isight pass EMUVC_CONFIG="$CFG/isight.toml" -- -f yuyv -s 640x480 -r 30
 # libuvc must size them from the endpoint companion descriptor and pick the 4096-byte one.
 CHECK_RE='start streaming .* 4096 bytes/payload' run_case ss-burst pass EMUVC_CONFIG="$CFG/synthetic-iso-ss.toml" -- -f yuyv -s 640x480 -r 30 -n 30 -t 15
 # The same, with the method 3 still endpoint before the video endpoint in each alternate setting: the
-# still endpoint's companion (wBytesPerInterval 0) must not be taken for the video endpoint's.
-BUG="libuvc PR #381: uvc_stream_start() sizes packets from the first endpoint with a SuperSpeed companion, the still endpoint here: no altsetting has bandwidth" \
-  CHECK_RE='start streaming .* 4096 bytes/payload' run_case ss-still-endpoint-first bug EMUVC_CONFIG="$CFG/ss-still-endpoint-first.toml" -- \
+# still endpoint's companion (wBytesPerInterval 0) must not be taken for the video endpoint's, as it was
+# before libuvc#387 (no altsetting had bandwidth).
+CHECK_RE='start streaming .* 4096 bytes/payload' run_case ss-still-endpoint-first pass EMUVC_CONFIG="$CFG/ss-still-endpoint-first.toml" -- \
   -f yuyv -s 640x480 -r 30 -n 30 -t 15
 # Interfaces numbered from 2 (VideoControl 2, VideoStreaming 3): libuvc must use numbers, not positions,
 # to find, claim and address them (libuvc#381). The stream, then every control (wIndex holds the VC
@@ -450,15 +450,15 @@ BUG="libuvc probes before sending any SET_INTERFACE (uvcvideo's uvc_video_init s
 BUG="libuvc#256: a method 2 still larger than the video frames doesn't fit the frame buffer, sized from the video's dwMaxVideoFrameSize" \
   CHECK_RE='^RESULT mode=stillbig ' TEST_BIN=api_test run_case api-still-larger bug EMUVC_CONFIG="$CFG/synthetic-default.toml" $V -- stillbig
 # Reconfigure an open stream: uvc_stream_ctrl() to a larger frame size between stop and start. libuvc must
-# deliver whole frames of the new size, and back (libuvc PR #385).
-BUG="libuvc PR #385: uvc_stream_ctrl() keeps the frame buffers uvc_stream_open_ctrl() sized: larger frames overflow them" \
-  CHECK_RE='^RESULT mode=restream ' TEST_BIN=api_test run_case api-restream-larger bug EMUVC_CONFIG="$CFG/synthetic-default.toml" $V -- restream
-# Stop a polled stream and start it again: the first polls must return frames.
-BUG="after uvc_stream_stop() and uvc_stream_start(), uvc_stream_get_frame() returns no frame until the new run's frame sequence (restarted at 1) passes the last one it returned" \
-  CHECK_RE='^RESULT mode=repoll ' TEST_BIN=api_test run_case api-repoll bug EMUVC_CONFIG="$CFG/synthetic-default.toml" $V -- repoll
+# deliver whole frames of the new size, and back. Before libuvc#385, the frame buffers kept the size
+# uvc_stream_open_ctrl() gave them, and larger frames overflowed them.
+CHECK_RE='^RESULT mode=restream ' TEST_BIN=api_test run_case api-restream-larger pass EMUVC_CONFIG="$CFG/synthetic-default.toml" $V -- restream
+# Stop a polled stream and start it again: the first polls must return frames. Before libuvc#392, they
+# returned none until the new run's frame sequence (restarted at 1) passed the last one returned.
+CHECK_RE='^RESULT mode=repoll ' TEST_BIN=api_test run_case api-repoll pass EMUVC_CONFIG="$CFG/synthetic-default.toml" $V -- repoll
 # Stop a stream in the middle of a frame and start it again: the callback must get whole frames only.
-BUG="libuvc PR #392: a stream stopped in the middle of a frame keeps that half (got_bytes), and the next run continues it or hands it out" \
-  CHECK_RE='^RESULT mode=midstop ' TEST_BIN=api_test run_case api-midstop bug EMUVC_CONFIG="$CFG/synthetic-default.toml" $V -- midstop
+# Before libuvc#392, the next run continued the half frame or handed it out.
+CHECK_RE='^RESULT mode=midstop ' TEST_BIN=api_test run_case api-midstop pass EMUVC_CONFIG="$CFG/synthetic-default.toml" $V -- midstop
 
 # Asynchronous controls (UVC 1.5 2.4.4): completions and a Control Failure Change reach the status callback.
 CHECK_RE='async_ok=[2-9] async_failed=1' run_api api-async-completion EMUVC_CONFIG="$CFG/synthetic-async.toml" -- async
@@ -472,15 +472,13 @@ CHECK_RE='button_events=2 value=[0-9]+ info=[0-9]+ failure=1 min=1 max=1 ' \
 TEST_BIN=api_test run_case api-exit-open pass EMUVC_CONFIG="$CFG/synthetic-default.toml" $V -- -x open
 
 # A bulk camera that stops streaming only on CLEAR_FEATURE(ENDPOINT_HALT) (libuvc#257): the second stream
-# must start (api_test poll reopens the stream).
-BUG="libuvc#257: libuvc never stops a bulk stream with CLEAR_FEATURE(ENDPOINT_HALT), as uvcvideo and Windows do, so such a camera keeps streaming and refuses the next commit" \
-  CHECK_RE='^RESULT mode=poll ' TEST_BIN=api_test run_case api-bulk-stop-clear-halt bug EMUVC_CONFIG="$CFG/bulk-stop-clear-halt.toml" $V -- poll
+# must start (api_test poll reopens the stream). libuvc sends it when a bulk stream stops since libuvc#400.
+CHECK_RE='^RESULT mode=poll ' TEST_BIN=api_test run_case api-bulk-stop-clear-halt pass EMUVC_CONFIG="$CFG/bulk-stop-clear-halt.toml" $V -- poll
 
-# uvc_close() with the status transfer submitted (libuvc PR #335): releasing the VideoControl interface
+# uvc_close() with the status transfer submitted (fixed by libuvc#335): releasing the VideoControl interface
 # kills it (usbfs), libusb reports it as completed, and the callback must not resubmit it to an interface
 # the handle no longer holds (the shim reports such transfers as "libusb misuse").
-BUG="libuvc PR #335: uvc_close() releases the VideoControl interface with the status transfer submitted, and its callback resubmits the killed transfer" \
-  CHECK_RE='^RESULT mode=open ' CHECK_NOT_RE='libusb misuse' TEST_BIN=api_test run_case api-close-status-transfer bug EMUVC_CONFIG="$CFG/synthetic-default.toml" $V -- open
+CHECK_RE='^RESULT mode=open ' CHECK_NOT_RE='libusb misuse' TEST_BIN=api_test run_case api-close-status-transfer pass EMUVC_CONFIG="$CFG/synthetic-default.toml" $V -- open
 
 # Interrupt transfers that time out: the host keeps polling and the events that follow arrive.
 CHECK_RE='button_events=2 value=1 ' run_api api-status-timeout EMUVC_CONFIG="$CFG/status-timeout.toml" -- -m 1000 status
@@ -545,8 +543,7 @@ done
 # interface when it stops; and after negotiation alone, which claims it too: until libuvc#389, uvc_close()
 # released only the control interface, which uvcvideo can't bind while the streaming one is claimed.
 CHECK_RE='^RESULT frames=' CHECK_NOT_RE='camera not given back' run_case close-after-stream pass $D $V -- -f yuyv -s 640x480 -r 30 -n 5 -t 15
-BUG="libuvc#389: uvc_close() releases only the control interface: after negotiation without a stream, uvcvideo doesn't get the camera back" \
-  CHECK_RE='^RESULT mode=negclose .* fail=0' CHECK_NOT_RE='camera not given back' TEST_BIN=api_test run_case api-close-after-negotiate bug $D $V -- negclose
+CHECK_RE='^RESULT mode=negclose .* fail=0' CHECK_NOT_RE='camera not given back' TEST_BIN=api_test run_case api-close-after-negotiate pass $D $V -- negclose
 # missing descriptors (libuvc#172, #195, #300, #71): no input header in the streaming interface, a VC
 # header that lists no streaming interface
 for c in desc-no-input-header desc-vc-no-streaming; do
@@ -571,12 +568,11 @@ CHECK_RE='^RESULT mode=poll ' TEST_BIN=api_test run_case api-disconnect-on-close
 # cancelling one fails with NO_DEVICE.
 CHECK_RE='disconnected itself' run_case unplug-while-streaming robust EMUVC_LOG=emuvc_usb::host=warn EMUVC_CONFIG="$CFG/unplug.toml" -- \
   -d 1209:0002 -f yuyv -s 640x480 -r 30 -n 300 -t 5
-# The same unplug, told to the application (libuvc#141): a poll must return UVC_ERROR_IO once the frames
-# before it were returned, and a callback started with UVC_STREAM_NOTIFY_LOSS must get one NULL frame.
-BUG="libuvc#141, libuvc PR #396: after an unplug, uvc_stream_get_frame() keeps timing out with no frame" \
-  CHECK_RE='^RESULT mode=lost ' TEST_BIN=api_test run_case api-unplug-poll bug EMUVC_CONFIG="$CFG/unplug.toml" $V -- -d 1209:0002 lost
-BUG="libuvc#141, libuvc PR #396: no UVC_STREAM_NOTIFY_LOSS, a callback is not told of an unplug" \
-  CHECK_RE='^RESULT mode=lostcb ' TEST_BIN=api_test run_case api-unplug-callback bug EMUVC_CONFIG="$CFG/unplug.toml" $V -- -d 1209:0002 lostcb
+# The same unplug, told to the application (libuvc#141, since libuvc#396): a poll must return
+# UVC_ERROR_IO once the frames before it were returned, and a callback started with UVC_STREAM_NOTIFY_LOSS
+# must get one NULL frame.
+CHECK_RE='^RESULT mode=lost ' TEST_BIN=api_test run_case api-unplug-poll pass EMUVC_CONFIG="$CFG/unplug.toml" $V -- -d 1209:0002 lost
+CHECK_RE='^RESULT mode=lostcb ' TEST_BIN=api_test run_case api-unplug-callback pass EMUVC_CONFIG="$CFG/unplug.toml" $V -- -d 1209:0002 lostcb
 # Open, stream, stop and close, 20 rounds in one context. libuvc stops its event thread when the last
 # device closes: after a reopen, a new one must handle the events. Before libuvc#370, kill_handler_thread
 # stayed set, the streams got no data and uvc_stop_streaming() hung (libuvc#227, #261).
