@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2329,SC1003 # functions run through check; the backslashes are regexes
 # USB/IP against Windows: `emuvc usbip` attached with usbip-win2, the cameras bound by Windows'
-# own drivers (usbccgp, usbvideo, WinUSB), and libuvc through the real libusb (WinUSB backend).
+# own drivers (usbccgp, usbvideo, WinUSB), libuvc through the real libusb (WinUSB backend), and
+# Windows' camera APIs (DirectShow with ffmpeg, Media Foundation) through usbvideo.
 # The Windows counterpart of scripts/vm-usbip-test.sh, for an MSYS2 (UCRT64) shell on a
 # throwaway Windows machine such as a CI runner: it needs administrator rights and usbip-win2
 # installed (CI: the release installer, silently), and the libuvc build of
@@ -99,6 +100,40 @@ check "$TESTS/stream_test.exe" -d 046d:0843 -f mjpeg -s 1280x720 -r 30 -n 30 -t 
 check "$TESTS/stream_test.exe" -d 046d:0843 -f yuyv -s 640x480 -r 30 -n 30 -t 20 --max-gaps 2
 check "$TESTS/stream_test.exe" -d 046d:0843 --controls
 check "$TESTS/api_test.exe" -d 1209:0001 info controls
+
+step "DirectShow and Media Foundation (usbvideo: the Luxvisions)"
+# Windows denies camera access to desktop programs for the runner's user: allow it.
+cat >"$WORK/consent.ps1" <<'PS'
+foreach ($r in 'HKLM:', 'HKCU:') {
+  $k = "$r\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam"
+  New-Item -Force "$k\NonPackaged" | Out-Null
+  Set-ItemProperty $k -Name Value -Value Allow
+  Set-ItemProperty "$k\NonPackaged" -Name Value -Value Allow
+}
+PS
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$WORK/consent.ps1")"
+gcc -O1 -Wall -o "$WORK/mf_capture.exe" "$ROOT/tests/windows/mf_capture.c" -lmfplat -lmf -lmfreadwrite -lmfuuid -lole32 || fail=1
+# capture FRAMES_FILE CHECK_FORMAT SIZE COMMAND...: COMMAND writes raw frames, check-frames reads them.
+capture() {
+  local file=$1 fmt=$2 size=$3; shift 3
+  rm -f "$file"
+  check "$@"
+  check "$EMUVC" check-frames -f "$fmt" -s "$size" "$file"
+}
+# DirectShow (ffmpeg): YUYV, and MJPEG decoded by ffmpeg (the stamp survives the JPEG).
+dshow() { # NAME INPUT_OPTIONS...
+  local name=$1; shift
+  timeout 60 ffmpeg -hide_banner -loglevel error -y -f dshow -video_size 640x480 "$@" -i video="$name" \
+    -frames:v 30 -f rawvideo -pix_fmt yuyv422 "$WORK/dshow.yuyv"
+}
+ffmpeg -hide_banner -list_devices true -f dshow -i dummy 2>&1 | grep '"' || true
+capture "$WORK/dshow.yuyv" yuyv 640x480 dshow "Integrated Camera" -pixel_format yuyv422
+capture "$WORK/dshow.yuyv" yuyv 640x480 dshow "Integrated Camera" -vcodec mjpeg
+# Media Foundation, through the Frame Server (mf_capture gives up after 20 s without a frame):
+# the RGB function in YUY2, the IR one in L8.
+"$WORK/mf_capture.exe"
+capture "$WORK/mf.yuyv" yuyv 640x480 "$WORK/mf_capture.exe" 'vid_30c9&pid_0052&mi_00' YUY2 640x480 30 "$WORK/mf.yuyv"
+capture "$WORK/mf.grey" grey 640x360 "$WORK/mf_capture.exe" 'vid_30c9&pid_0052&mi_02' L8 640x360 15 "$WORK/mf.grey"
 
 step "server log"
 grep -vE 'emuvc_uvc::function|SETUP\[(a1|21) ' "$WORK/usbip.log" | tail -n 40
